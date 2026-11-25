@@ -381,6 +381,3 @@ public sealed class JournalTests : IDisposable
         File.WriteAllText(FilePath, string.Join('\n', lines) + "\n");
     }
 }
-
-
-

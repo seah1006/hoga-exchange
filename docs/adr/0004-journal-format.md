@@ -26,7 +26,7 @@
 - 장점: 사람이 읽을 수 있고 독립적으로 손상을 확인할 수 있다. 단점: 긴 저널은 처음부터 재생하는 CPU/IO 비용이 크고, 단일 거대 레코드는 그 줄 크기만큼 메모리를 쓴다.
 
 ## 스냅샷
-TASK-003B 예정.
+TASK-003B 구현: 아래 확장 절 참조.
 
 ## 고정 와이어 DTO와 골든 파일 (리뷰 수정)
 - 엔진 record 직접 직렬화를 제거했다. place-limit/v1 payload 필드는 순서대로 orderId, side, price, quantity, accountId, sequence, logicalTimeMs; cancel/v1은 orderId, sequence, logicalTimeMs다. side는 정확히 문자열 Buy/Sell만 허용한다.
@@ -34,3 +34,13 @@ TASK-003B 예정.
 - tests/Hoga.Journal.Tests/Golden/basic.jsonl은 헤더 + a 매수(990,5) + b 매도(1010,3) + a 취소, 총 4줄. 이름과 샘플 값은 임의 지정. BOM 없는 UTF-8/LF 바이트와 재생 상태 해시 7a983442c1c2156ee5a6b2befbba9f00904d0b947a0a71683dc9a22ac6e80b9f를 고정한다. 형식 변경 시 골든 테스트가 실패한다.
 - 배포 전 초안 v1을 고정한 것이며 기존 엔진 record/PascalCase/숫자 enum 초안 파일은 지원하지 않는다. 향후 형식 변경은 버전/호환 정책과 새 골든 파일을 함께 설계한다.
 - 헤더 엔진 옵션/버전 호환 확장은 TASK-003B에서 수행한다. 기존 이어쓰기 미지원, 단일 소유자이며 읽는 동안 파일을 변경하지 않는다.
+
+## TASK-003B: 헤더 v2, 시간 명령과 스냅샷
+- 헤더 v2(버전값 임의 지정)는 formatVersion/basePrice/tickSizeRuleId/options 순서다. options는 viEnabled/isKospi200/randomSeed를 명시한다. v1은 기존 바이트를 그대로 지원하고 옵션은 EngineOptions 기본값(true/false/0)으로 해석한다. v2 옵션 누락과 지원하지 않는 버전은 명확한 예외다.
+- advance-time/v1(임의 지정)은 sequence/logicalTimeMs 고정 DTO를 쓴다. 엔진 record 이름 자동 로딩은 하지 않는다.
+- v1 골든 basic.jsonl 유지, v2 basic-v2.jsonl 추가. v2 옵션 false/true/42 및 주문 값은 임의 지정. 정확한 바이트, 직접 엔진 실행 교차 검증, 고정 해시 a2891dc0c774c8b6b733dec9a490e3f919d4972f4ebb1bff33c72c3cfd016401을 검증한다.
+- 스냅샷은 JSON 단일 문서, formatVersion=1/seq/stateHash/state(형식·이름 임의 지정). state는 기준가격/호가규칙ID/EngineOptions/마지막순번/단계/동적·정적 기준가격/UInt64 PRNG 상태/진행 VI/실제 종료시각/격자대체 진단횟수/접수 ID 전체 이력/전체 활성 주문(ID·side·가격·접수순번·잔량)을 포함한다. 엔진은 하나의 호가창을 단계에 따라 접속 또는 단일가 호가창으로 사용하므로 중복 저장하지 않는다. 계좌·과거 논리시각은 엔진 보유 상태가 아니므로 저장하지 않는다.
+- 스냅샷 전체 문서 버전으로 엔진 상태 DTO 스키마를 고정한다. 바뀔 때 새 버전/호환 처리가 필요하다. 엔진 공개 API는 ExportState/ImportState와 상태 전송 record뿐이며 IO는 Journal에만 있다.
+- SnapshotOptions(Directory, EveryCommands)는 선택 사항, 기본 비활성. 매 N개 처리 후 저널을 강제 flush한 다음 스냅샷을 기록한다(배치 flush에서도 스냅샷이 내구 저널보다 앞서지 않음). 고유 임시 파일에 UTF-8 JSON을 쓰고 Flush(true), 같은 디렉터리의 snapshot-{seq:D20}.json으로 rename/교체한다. 임시 파일은 finally로 삭제하고 복구는 .tmp를 읽지 않는다. 파일 rename의 원자성은 로컬 파일시스템 보장에 따르며 디렉터리 엔트리의 전원 장애 내구성까지 보장하지 않는다.
+- Recovery.Restore(journalPath, snapshotDir)는 전체 저널의 체크섬·순번·DTO를 먼저 검증한다. 최신 스냅샷부터 형식/설정/seq/복원 상태 해시를 검사하고 이후 명령만 엔진에 적용한다. 스냅샷 순번이 저널 마지막보다 크면 해당 스냅샷을 버린다. 잘못된 JSON·상태·해시는 SnapshotWarnings에 경로/이유를 남기고 이전 파일 또는 처음부터 재생한다. 저널의 중간 손상은 스냅샷 이전이어도 절대 건너뛰지 않는다.
+- 스냅샷은 해당 저널 전용 디렉터리에 저장해야 한다. 체크섬과 상태 해시는 인증 수단이 아니며 서로 다른 같은 설정의 저널에 스냅샷을 섞는 운영은 지원하지 않는다. 장점은 재생 CPU 절감, 단점은 저널 검증 IO가 여전히 전체 길이에 비례한다.

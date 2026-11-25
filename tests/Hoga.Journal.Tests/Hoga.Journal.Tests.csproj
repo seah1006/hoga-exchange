@@ -16,5 +16,3 @@
     <None Update="Golden/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
-
-

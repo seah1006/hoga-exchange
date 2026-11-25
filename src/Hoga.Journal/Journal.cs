@@ -167,7 +167,11 @@ public static class JournalReader
 }
 
 public sealed record RecoveryResult(MatchingEngine Engine, long LastSequence, string StateHash,
-    IReadOnlyList<DiscardedLine> Warnings);
+    IReadOnlyList<DiscardedLine> Warnings)
+{
+    public IReadOnlyList<SnapshotWarning> SnapshotWarnings { get; init; } = [];
+    public long SnapshotSequence { get; init; }
+}
 public static class Recovery
 {
     internal static IReadOnlyList<EngineEvent> Apply(MatchingEngine engine, OrderCommand command)
@@ -175,6 +179,26 @@ public static class Recovery
         try { return engine.Process(command); }
         catch (Exception ex)
         { throw new InvalidDataException($"Engine replay failed at journal line {command.Sequence + 1}, seq {command.Sequence}: {ex.Message}", ex); }
+    }
+    public static RecoveryResult Restore(string journalPath, string snapshotDir, CommandRegistry? registry = null,
+        JournalHeader? expectedHeader = null, Func<string, ITickSizeRule>? resolveRule = null)
+    {
+        var journal = JournalReader.Read(journalPath, registry, expectedHeader);
+        _ = journal.Header.CreateEngine(resolveRule);
+        // Validate the entire journal, even the prefix skipped by a snapshot. Corruption is never hidden.
+        long last = 0;
+        foreach (var command in journal.Commands) last = command.Sequence;
+        var warnings = new List<SnapshotWarning>();
+        foreach (var candidate in SnapshotStore.Candidates(snapshotDir, journal.Header, resolveRule, warnings))
+        {
+            if (candidate.File.Seq > last)
+            { warnings.Add(new(candidate.Path, "Snapshot is ahead of durable journal.")); continue; }
+            foreach (var command in journal.Commands)
+                if (command.Sequence > candidate.File.Seq) _ = Apply(candidate.Engine, command);
+            return new(candidate.Engine, last, candidate.Engine.ComputeStateHash(), journal.Warnings)
+            { SnapshotWarnings = warnings.AsReadOnly(), SnapshotSequence = candidate.File.Seq };
+        }
+        return Restore(journalPath, registry, expectedHeader, resolveRule) with { SnapshotWarnings = warnings.AsReadOnly() };
     }
     public static RecoveryResult Restore(string journalPath, CommandRegistry? registry = null,
         JournalHeader? expectedHeader = null, Func<string, ITickSizeRule>? resolveRule = null)
@@ -223,10 +247,13 @@ public sealed class JournaledEngine : IDisposable
 {
     private readonly JournalWriter _writer;
     private bool _faulted;
+    private readonly SnapshotOptions? _snapshots;
     public MatchingEngine Engine { get; }
     public JournaledEngine(string path, JournalHeader header, CommandRegistry? registry = null, int flushEvery = 1,
-        Func<string, ITickSizeRule>? resolveRule = null)
+        Func<string, ITickSizeRule>? resolveRule = null, SnapshotOptions? snapshots = null)
     {
+        if (snapshots is not null) ArgumentOutOfRangeException.ThrowIfLessThan(snapshots.EveryCommands, 1);
+        _snapshots = snapshots;
         Engine = header.CreateEngine(resolveRule);
         _writer = new JournalWriter(path, header, registry, flushEvery, resolveRule);
     }
@@ -240,7 +267,16 @@ public sealed class JournaledEngine : IDisposable
         if (_faulted) throw new InvalidOperationException("Session faulted; recovery is required.");
         try { _writer.Append(command); }
         catch (IOException) { _faulted = true; throw; }
-        try { return Engine.Process(command); }
+        try
+        {
+            var events = Engine.Process(command);
+            if (_snapshots is { } options && command.Sequence % options.EveryCommands == 0)
+            {
+                _writer.Flush(); // Snapshot never advances past the durable journal.
+                SnapshotStore.Save(options.Directory, Engine);
+            }
+            return events;
+        }
         catch { _faulted = true; throw; }
     }
     public void Dispose() => _writer.Dispose();
