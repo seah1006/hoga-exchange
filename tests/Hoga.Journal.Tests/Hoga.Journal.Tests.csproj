@@ -13,7 +13,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="Golden/basic.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Golden/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
+
 

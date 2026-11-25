@@ -15,9 +15,9 @@ public sealed class JournalTests : IDisposable
     public JournalTests() => Directory.CreateDirectory(_directory);
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private string WriteThree(int flushEvery = 1)
+    private string WriteThree(int flushEvery = 1, JournalHeader? header = null)
     {
-        using var session = new JournaledEngine(FilePath, Header, flushEvery: flushEvery);
+        using var session = new JournaledEngine(FilePath, header ?? Header, flushEvery: flushEvery);
         session.Process(new PlaceLimitOrder("a", Side.Buy, 990, 5, "account", 1, 0));
         session.Process(new PlaceLimitOrder("b", Side.Sell, 1010, 3, "account", 2, 1));
         var beforeLast = session.Engine.ComputeStateHash();
@@ -185,7 +185,7 @@ public sealed class JournalTests : IDisposable
     [Fact]
     public void GoldenJournalHasExactBytesAndFixedReplayHash()
     {
-        WriteThree();
+        WriteThree(header: new JournalHeader(1, 1000, new TickSizeTable().RuleId));
         var golden = Path.Combine(AppContext.BaseDirectory, "Golden", "basic.jsonl");
         Assert.Equal(File.ReadAllBytes(golden), File.ReadAllBytes(FilePath));
 
@@ -200,6 +200,21 @@ public sealed class JournalTests : IDisposable
         // 고정값: TASK-002가 엔진 상태 해시에 VI 설정·단계·참조가격·난수 상태를 추가해 형식이 바뀜
         // (병합 시 메인 통합 수정, 2026-11-25). 엔진 해시 형식이 다시 바뀌면 이 값도 이유와 함께 갱신한다.
         Assert.Equal(GoldenReplayHash, replayed);
+    }
+
+    [Fact]
+    public void V2GoldenHasExactBytesAndOptionsReplayHash()
+    {
+        var header = JournalHeader.Create(1000, new TickSizeTable(), new(false, true, 42)); // 임의 지정 테스트 옵션.
+        WriteThree(header: header);
+        var golden = Path.Combine(AppContext.BaseDirectory, "Golden", "basic-v2.jsonl");
+        Assert.Equal(File.ReadAllBytes(golden), File.ReadAllBytes(FilePath));
+        var direct = header.CreateEngine();
+        direct.Process(new PlaceLimitOrder("a", Side.Buy, 990, 5, "account", 1, 0));
+        direct.Process(new PlaceLimitOrder("b", Side.Sell, 1010, 3, "account", 2, 1));
+        direct.Process(new CancelOrder("a", 3, 2));
+        Assert.Equal(direct.ComputeStateHash(), Recovery.Restore(golden).StateHash);
+        Assert.Equal("a2891dc0c774c8b6b733dec9a490e3f919d4972f4ebb1bff33c72c3cfd016401", direct.ComputeStateHash());
     }
 
     private const string GoldenReplayHash = "c295211d29702b6bd2cb699d72c724dc18f1852492c6937756111cf118656b15";
@@ -366,3 +381,6 @@ public sealed class JournalTests : IDisposable
         File.WriteAllText(FilePath, string.Join('\n', lines) + "\n");
     }
 }
+
+
+

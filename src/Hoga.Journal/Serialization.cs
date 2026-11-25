@@ -76,7 +76,7 @@ internal static class CommandStructure
             if (place.Side is not (Side.Buy or Side.Sell))
                 throw new ArgumentOutOfRangeException(nameof(command), "Unknown side.");
         }
-        else if (command is not CancelOrder)
+        else if (command is not (CancelOrder or AdvanceTime))
             throw new ArgumentException("Unsupported engine command type.", nameof(command));
     }
 }
@@ -88,7 +88,8 @@ public sealed class CommandRegistry
 
     public static CommandRegistry CreateDefault() => new CommandRegistry()
         .Register(new PlaceConverter())
-        .Register(new CancelConverter());
+        .Register(new CancelConverter())
+        .Register(new AdvanceTimeConverter());
 
     public CommandRegistry Register(ICommandConverter converter)
     {
@@ -120,19 +121,40 @@ public sealed class CommandRegistry
     }
 }
 
-public sealed record JournalHeader(int FormatVersion, long BasePrice, string TickSizeRuleId)
+internal sealed record AdvanceTimeDto(
+    [property: JsonPropertyName("sequence")] long Sequence,
+    [property: JsonPropertyName("logicalTimeMs")] long LogicalTimeMs);
+internal sealed class AdvanceTimeConverter : ICommandConverter
 {
-    public const int CurrentVersion = 1;
-    public static JournalHeader Create(long basePrice, ITickSizeRule rule) =>
-        new(CurrentVersion, basePrice, rule.RuleId);
+    public string TypeId => "advance-time/v1"; // 임의 지정 와이어 식별자.
+    public Type CommandType => typeof(AdvanceTime);
+    public JsonElement Write(OrderCommand command) => JsonSerializer.SerializeToElement(
+        new AdvanceTimeDto(command.Sequence, command.LogicalTimeMs), JournalFormat.Json);
+    public OrderCommand Read(JsonElement payload)
+    {
+        var dto = payload.Deserialize<AdvanceTimeDto>(JournalFormat.Json) ?? throw new JsonException("Null command.");
+        return new AdvanceTime(dto.Sequence, dto.LogicalTimeMs);
+    }
+}
+
+public sealed record JournalHeader(int FormatVersion, long BasePrice, string TickSizeRuleId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineOptions? Options = null)
+{
+    public const int CurrentVersion = 2;
+    public static JournalHeader Create(long basePrice, ITickSizeRule rule, EngineOptions? options = null) =>
+        new(CurrentVersion, basePrice, rule.RuleId, options ?? new());
 
     public MatchingEngine CreateEngine(Func<string, ITickSizeRule>? resolveRule = null)
     {
-        if (FormatVersion != CurrentVersion)
-            throw new InvalidDataException($"Unsupported journal format version: {FormatVersion}");
+        if (FormatVersion is not (1 or CurrentVersion))
+            throw new InvalidDataException($"Unsupported journal format version: {FormatVersion}; supported: 1, 2.");
+        if (FormatVersion == 2 && Options is null)
+            throw new InvalidDataException("Journal v2 requires engine options.");
+        if (FormatVersion == 1 && Options is not null)
+            throw new InvalidDataException("Journal v1 cannot contain engine options.");
         var rule = resolveRule is null ? new TickSizeTable() : resolveRule(TickSizeRuleId);
         if (rule is null || !StringComparer.Ordinal.Equals(rule.RuleId, TickSizeRuleId))
             throw new InvalidDataException($"Unsupported or mismatched tick rule: {TickSizeRuleId}");
-        return new MatchingEngine(BasePrice, rule);
+        return new MatchingEngine(BasePrice, rule, Options ?? new());
     }
 }
