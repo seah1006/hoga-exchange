@@ -3,3 +3,4 @@
 - 1단계: 옵션을 명시하면 v2 헤더를 사용하고, 기존 호출은 MarketGeneration이 있는 v1도 계속 읽고 쓴다. 기존 골든 보존. 새 옵션·세대 골든 및 헤더 거부 검증 추가.
 - 검증: `dotnet test tests/Hoga.Journal.Tests --nologo` 기존 34개, `--filter FullyQualifiedName~HeaderOptionsTests` 추가 5개 통과.
 - 다음: 상태 API, 저널에 묶인 스냅샷, 복구·폴백, 전체 검증.
+- 2단계: 엔진 상태 해시·전체 필드 왕복 및 불변식 검증. `dotnet test tests/Hoga.Engine.Tests --filter FullyQualifiedName~StateImportTests --nologo` 16개 통과.
