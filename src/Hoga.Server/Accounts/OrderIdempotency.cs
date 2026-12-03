@@ -83,5 +83,3 @@ internal sealed partial class MarketLoop
         return result;
     }
 }
-
-

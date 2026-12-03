@@ -88,6 +88,3 @@ public sealed class OrderIdempotencyTests
         Assert.Equal(1, calls);
     }
 }
-
-
-
