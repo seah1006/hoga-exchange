@@ -22,6 +22,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [trades, setTrades] = useState<(Trade & { receipt: number })[]>([])
   const nextTradeReceipt = useRef(0)
   const [resetCount, setResetCount] = useState(0)
+  const [resetTime, setResetTime] = useState('')
   const [price, setPrice] = useState('')
   const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'privacy'>('market')
   const [user, setUser] = useState<User | null>()
@@ -54,35 +55,55 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
 
   useEffect(() => {
     let lastBookSeq: number | undefined
-    let awaitingFirstSnapshot = false
+    let activeDay: number | undefined
+    let accountRound: string | undefined
     const clearHistory = () => { setCandles([]); setTrades([]) }
-    const clearMarket = () => {
-      clearHistory(); setPrice(''); setResetCount((count) => count + 1)
+    const clearMarket = (time: string) => {
+      clearHistory(); setPrice(''); setResetCount((count) => count + 1); setResetTime(time)
+      lastBookSeq = undefined
+      activeDay = undefined
+    }
+    // 계약상 09:00 + logicalTimeMs가 화면 시각이다. 이전 날짜의 늦은 이력은 무시한다.
+    const acceptTime = (ms: number) => {
+      const day = Math.floor((ms + 9 * 3_600_000) / 86_400_000)
+      if (activeDay !== undefined && day < activeDay) return false
+      if (activeDay !== undefined && day > activeDay) clearMarket(formatTime(ms) + ' 논리 시각')
+      activeDay = day
+      return true
     }
     const unsubscribeConnection = source.subscribeConnection?.((status) => {
-      if (status === 'syncing') { clearHistory(); awaitingFirstSnapshot = true }
+      if (status === 'syncing') { clearHistory(); activeDay = undefined }
       setConnection(status)
     })
     const unsubscribe = source.subscribe((message) => {
       if (message.type === 'marketReset') {
-        lastBookSeq = undefined
-        setBook(undefined); clearMarket()
+        accountRound = undefined
+        setBook(undefined)
+        clearMarket(new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(message.data.atUtc)) + ' 한국시간')
       }
       if (message.type === 'bookSnapshot') {
-        if (awaitingFirstSnapshot && lastBookSeq !== undefined && message.data.seq < lastBookSeq) clearMarket()
-        awaitingFirstSnapshot = false
+        if (lastBookSeq !== undefined && message.data.seq < lastBookSeq) clearMarket(formatTime(message.data.logicalTimeMs) + ' 논리 시각')
+        if (!acceptTime(message.data.logicalTimeMs)) return
         lastBookSeq = message.data.seq
         setBook(message.data)
       }
+      if (message.type === 'accountUpdate') {
+        if (accountRound !== undefined && accountRound !== message.data.round) clearMarket('라운드 ' + message.data.round)
+        accountRound = message.data.round
+      }
       if (message.type === 'trade') {
+        if (!acceptTime(message.data.logicalTimeMs)) return
         const trade = { ...message.data, receipt: nextTradeReceipt.current++ }
-        // 서버의 연결별 이력과 라이브는 겹치지 않고, 한 명령의 seq에 여러 체결이 있을 수 있다.
+        // 같은 명령의 seq에 여러 체결이 있을 수 있으므로 서버 체결은 중복 제거하지 않는다.
         setTrades((old) => [trade, ...(server ? old : old.filter(({ seq }) => seq !== trade.seq))].slice(0, server ? 50 : 6))
       }
-      if (message.type === 'candle') setCandles((old) => {
-        const next = [...old.filter((bar) => bar.startMs !== message.data.startMs), message.data].sort((a, b) => a.startMs - b.startMs)
-        return server ? next : next.slice(-60)
-      })
+      if (message.type === 'candle') {
+        if (!acceptTime(message.data.startMs)) return
+        setCandles((old) => {
+          const next = [...old.filter((bar) => bar.startMs !== message.data.startMs), message.data].sort((a, b) => a.startMs - b.startMs)
+          return server ? next : next.slice(-60)
+        })
+      }
     })
     return () => { unsubscribeConnection?.(); unsubscribe() }
   }, [source, server])
@@ -98,13 +119,13 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {sessionError && <p role="alert" className="error">{sessionError} <button onClick={() => retrySession((n) => n + 1)}>로그인 상태 다시 확인</button></p>}
     {user?.isAdmin && <Admin server={server} source={source} bookSeq={book?.seq} onReturn={() => setView('market')} />}
     {auth && <AuthDialog initial={auth} source={source} close={() => setAuth(undefined)} changed={changed} />}
-    {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다</p>}
+    {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다 <small>({resetTime})</small></p>}
     <div hidden={view !== 'market'}>
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
       <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div></section>
       <ViBanner book={book} server={server} />
-      <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section><TradeList trades={trades} /></div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
+      <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><p className="muted"><small>시각축: 거래소 논리 시각 (09:00 + 경과 시간, 실제 시각과 다름)</small></p><CandleChart candles={candles} /></section><TradeList trades={trades} /></div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
     </> : <p>시세 불러오는 중</p>}
     </div>
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
