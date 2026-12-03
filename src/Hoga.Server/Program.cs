@@ -46,6 +46,7 @@ builder.Services.AddSingleton(new ExperimentSummaryFile(Path.Combine(AppContext.
 builder.Services.AddSingleton(services => new ExperimentCache(
     TimeSpan.FromMilliseconds(services.GetRequiredService<IOptions<MarketOptions>>().Value.RequestTimeoutMs),
     (seed, scenario) => ExperimentRunner.RunExperiment(seed, scenario).Experiment));
+builder.Services.AddSingleton<OrderIdempotency>();
 builder.Services.AddSingleton<MarketLoop>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MarketLoop>());
 builder.AddMembers();

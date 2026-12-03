@@ -8,7 +8,7 @@ internal static class MarketEndpoints
 {
     internal static void MapMarketWrites(this WebApplication app)
     {
-        app.MapPost("/api/orders", async (HttpContext context, MarketLoop market, IOptions<MarketOptions> options) =>
+        app.MapPost("/api/orders", async (HttpContext context, MarketLoop market, IOptions<MarketOptions> options, OrderIdempotency keys) =>
         {
             if (Members.Id(context) is not { } owner) return Members.Error(401, "Unauthorized");
             if (await Members.Csrf(context) is { } failure) return failure;
@@ -26,7 +26,17 @@ internal static class MarketEndpoints
             var max = options.Value.MaxOrderQuantity;
             if (quantity > max)
                 return Error(400, "BadRequest", $"주문 수량은 {max:N0}주 이하여야 합니다.");
-            return Results.Ok(await market.Place(owner, order.Side == "Buy" ? Side.Buy : Side.Sell, price, quantity, abort));
+            if (!context.Request.Headers.TryGetValue("Idempotency-Key", out var headers))
+                return Results.Ok(await market.Place(owner, order.Side == "Buy" ? Side.Buy : Side.Sell, price, quantity, abort));
+            if (headers.Count != 1 || !Guid.TryParseExact(headers[0], "D", out var key))
+                return Error(400, "BadRequest", "Idempotency-Key는 UUID여야 합니다.");
+            try
+            {
+                var completion = market.PlaceIdempotent(keys, key, owner, order.Side == "Buy" ? Side.Buy : Side.Sell, price, quantity);
+                return Results.Ok(await completion.WaitAsync(TimeSpan.FromMilliseconds(options.Value.RequestTimeoutMs), abort));
+            }
+            catch (IdempotencyKeyReusedException)
+            { return Error(409, "IdempotencyKeyReused", "같은 키에 다른 주문 본문을 사용할 수 없습니다."); }
         }).RequireRateLimiting("orders");
         app.MapDelete("/api/orders/{id}", async (string id, HttpContext context, MarketLoop market, CancellationToken abort) =>
         {
