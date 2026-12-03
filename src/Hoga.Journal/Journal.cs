@@ -12,8 +12,10 @@ internal static class JournalFormat
     internal static string Checksum(long seq, string type, JsonElement payload) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{seq.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n{type}\n{payload.GetRawText()}")))[..16];
+    internal static JournalLine CreateLine(long seq, string type, JsonElement payload) =>
+        new(seq, type, payload, Checksum(seq, type, payload));
     internal static string Encode(long seq, string type, JsonElement payload) =>
-        JsonSerializer.Serialize(new JournalLine(seq, type, payload, Checksum(seq, type, payload)), Json);
+        JsonSerializer.Serialize(CreateLine(seq, type, payload), Json);
 }
 
 /// <summary>Single-owner append-only writer. Construction never overwrites existing files.</summary>
@@ -26,6 +28,7 @@ public sealed class JournalWriter : IDisposable
     private int _pending;
     private bool _faulted;
     public long LastSequence { get; private set; }
+    internal JournalBinding? Binding { get; private set; }
     public JournalWriter(string path, JournalHeader header, CommandRegistry? registry = null, int flushEvery = 1,
         Func<string, ITickSizeRule>? resolveRule = null)
         : this(CreateStream(path, header, flushEvery, resolveRule), header, registry, flushEvery, resolveRule) { }
@@ -47,7 +50,11 @@ public sealed class JournalWriter : IDisposable
         _writer = new StreamWriter(_stream, new UTF8Encoding(false), leaveOpen: true) { NewLine = "\n" };
         try
         {
-            _writer.WriteLine(JournalFormat.Encode(0, "header", JsonSerializer.SerializeToElement(header, JournalFormat.Json)));
+            var payload = JsonSerializer.SerializeToElement(header, JournalFormat.Json);
+            var line = JournalFormat.CreateLine(0, "header", payload);
+            var text = JsonSerializer.Serialize(line, JournalFormat.Json);
+            _writer.WriteLine(text);
+            Binding = JournalBinding.Start(text, line.Checksum);
             Flush();
         }
         catch { _stream.Dispose(); throw; }
@@ -100,12 +107,14 @@ public sealed class JournalWriter : IDisposable
         if (LastSequence == long.MaxValue || command.Sequence != LastSequence + 1)
             throw new ArgumentOutOfRangeException(nameof(command), "Journal sequence must increase by one from 1.");
         var (type, payload) = _registry.Encode(command);
-        var line = JournalFormat.Encode(command.Sequence, type, payload);
+        var line = JournalFormat.CreateLine(command.Sequence, type, payload);
+        var text = JsonSerializer.Serialize(line, JournalFormat.Json);
         try
         {
-            _writer.WriteLine(line);
+            _writer.WriteLine(text);
             if (++_pending >= _flushEvery) Flush();
             LastSequence = command.Sequence;
+            Binding = Binding?.Next(text, line.Checksum);
         }
         catch { _faulted = true; throw; }
     }
@@ -267,10 +276,17 @@ public sealed class JournaledEngine : IDisposable
 {
     private readonly JournalWriter _writer;
     private bool _faulted;
+    private readonly string? _snapshotDir;
+    private readonly int _snapshotEvery;
     public MatchingEngine Engine { get; }
+    public SnapshotWarning? LastSnapshotWarning { get; private set; }
     public JournaledEngine(string path, JournalHeader header, CommandRegistry? registry = null, int flushEvery = 1,
-        Func<string, ITickSizeRule>? resolveRule = null)
+        Func<string, ITickSizeRule>? resolveRule = null, string? snapshotDir = null, int snapshotEvery = 0)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(snapshotEvery);
+        if (snapshotEvery > 0) ArgumentException.ThrowIfNullOrWhiteSpace(snapshotDir);
+        _snapshotDir = snapshotDir;
+        _snapshotEvery = snapshotEvery;
         Engine = header.CreateEngine(resolveRule);
         _writer = new JournalWriter(path, header, registry, flushEvery, resolveRule);
     }
@@ -284,8 +300,25 @@ public sealed class JournaledEngine : IDisposable
         if (_faulted) throw new InvalidOperationException("Session faulted; recovery is required.");
         try { _writer.Append(command); }
         catch (IOException) { _faulted = true; throw; }
-        try { return Engine.Process(command); }
+        IReadOnlyList<EngineEvent> events;
+        try { events = Engine.Process(command); }
         catch { _faulted = true; throw; }
+        if (_snapshotEvery > 0 && command.Sequence % _snapshotEvery == 0)
+        {
+            // A journal flush failure still faults the session; a snapshot IO failure does not.
+            try { _writer.Flush(); }
+            catch { _faulted = true; throw; }
+            try
+            {
+                SnapshotStore.Save(_snapshotDir!, _writer.Binding!, Engine.ExportState());
+                LastSnapshotWarning = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LastSnapshotWarning = new(_snapshotDir!, $"Snapshot at seq {command.Sequence} could not be saved: {ex.Message}");
+            }
+        }
+        return events;
     }
     public void Dispose() => _writer.Dispose();
 }
