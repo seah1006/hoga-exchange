@@ -1,8 +1,8 @@
 # TASK-014 진행
 
 - 완료 1: 접속별 FIFO. 시장 루프에서 초기 캔들→체결→스냅샷→계좌를 복사하고 같은 루프 경계에서 접속 등록. 루프 밖 단일 송신자가 초기 묶음을 전송한 다음 해당 접속 큐의 공개·개인 변경을 보내므로 그룹 가입 경합에서 생길 누락·중복·추월이 없다. 느린 접속은 다른 접속과 주문을 막지 않는다. 큐가 넘치거나 전송에 실패하면 해당 접속만 종료한다.
-- 다음: 4(봇 상태), 5(설명 인덱스).
-- 미완료: 4·5는 아직 코드 변경하지 않음.
+- 다음: 5(설명 인덱스).
+- 미완료: 5.
 - 검증: `dotnet build HogaExchange.slnx -warnaserror --no-restore` 경고/오류 0; `dotnet test HogaExchange.slnx --no-build --filter 'FullyQualifiedName~SlowInitialHistory|FullyQualifiedName~HistoryIsSentOnly'` 서버 이력 회귀 2개 통과. 앞선 서버 전체 실행에서 54개 통과.
 
 - 완료 2: Place/Cancel이 큐 진입 전에 세대를 읽고 실행 직전 재검사한다. 불일치는 저널에 닿기 전에 기존 HTTP 503 `ServiceUnavailable` 경로로 거부한다. 제안: 장 변경을 별도로 안내하려면 계약 작업에서 503 사유를 구분한다.
@@ -15,3 +15,6 @@
 - 이어서 5: 저널에 실제 존재했던 만료 주문만 같은 소유자에 한해 `Expired`로 반환해야 한다(다른 소유자, 비주문 시퀀스, 이전 세대는 모두 NotFound 유지). 투영에서 eviction 시 소유자 색인을 만들고 replay에서 같은 방식으로 재구축한 뒤 스캔과 rotation semaphore를 제거하는 방법을 검토한다.
 
 - 1~3 통합 확인: `dotnet build HogaExchange.slnx -warnaserror -m:1 -nr:false` 경고·오류 0. `git diff --stat dev/service...HEAD`와 `git diff --check dev/service...HEAD`로 수정 허용 경로만 변경 확인. `dotnet test HogaExchange.slnx -m:1 -nr:false` 전체 통과: Engine 103, Bots 14, Journal 34, Server 56(기존 53 + 회귀 3), 총 207개.
+
+- 완료 4: 저널이 담지 않는 상태(시나리오·만료·발동 상태, 논리 틱, 기준가·하락 추세·난수 사용 횟수·패닉 직전 호가)를 전이 직전 `.bots`에 세대와 시퀀스를 붙여 저장한다. 같은 디렉터리 임시 파일을 디스크까지 플러시한 뒤 원자적으로 교체한다. 재시작 시 해당 시퀀스까지 저널을 재생하고 같은 틱/선택을 다시 계산해 일치하는 명령은 재생만, 빠진 명령만 추가한다. 저널 형식은 그대로이며 재고·오픈 주문은 저널에서만 재구축한다. 이전 세대 체크포인트는 무시한다. 같은 세대의 봇 시드/빈도 변경은 다른 명령을 생성할 수 있어 거부한다. 제안: 별도 운영 작업에서 백업 ZIP에 `.bots` 포함 및 봇 설정 변경 절차를 명시한다.
+- 검증 4: `dotnet build HogaExchange.slnx -warnaserror -m:1 -nr:false` 경고·오류 0; `dotnet test HogaExchange.slnx --no-build -m:1 -nr:false --filter 'FullyQualifiedName~FatFingerContinues|FullyQualifiedName~PanicRestores|FullyQualifiedName~Crash|FullyQualifiedName~LiveScenario|FullyQualifiedName~FatFingerTriggers'` 서버 9개 통과. 팻핑거 실행 전/중간(찢어진 저널 꼬리 포함)/완료, 패닉셀 재선택 후 난수·직전 호가와 원래 만료 시각 검증.

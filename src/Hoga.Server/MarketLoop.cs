@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Hoga.Server.Operations;
 using System.Threading.Channels;
 using Hoga.Engine;
@@ -60,7 +61,7 @@ internal sealed partial class MarketLoop(
     private LiveBots? _bots;
     private long _nextBotTick;
     private bool _botBatchQueued;
-    private long _journalAttempts, _generation;
+    private long _generation;
     private TimeOnly? _resetTime;
     private DateTimeOffset? _nextDailyReset;
     private TimeZoneInfo? _seoul;
@@ -72,7 +73,10 @@ internal sealed partial class MarketLoop(
     internal Task SelectScenario(Scenario scenario, CancellationToken ct) => Invoke(async () =>
     {
         if (_bots is not null)
-            await _bots.Select(scenario, LogicalNow(), id => CancelBot(id, LogicalNow()));
+        {
+            var checkpoint = CheckpointBots(LogicalNow(), scenario);
+            await ApplyBotTransition(checkpoint, ApplyLiveBotCommand);
+        }
         return true;
     }, ct);
 
@@ -242,7 +246,7 @@ internal sealed partial class MarketLoop(
         }
     }
 
-    internal Task Crash(CancellationToken ct) => Invoke(() =>
+    internal Task Crash(CancellationToken ct) => Invoke(async () =>
     {
         var before = _engine.ComputeStateHash();
         var beforeLedger = _ledger.Hash();
@@ -250,11 +254,12 @@ internal sealed partial class MarketLoop(
         _writer = null;
         _engine = null!;
         _projection = null!;
-        Restore();
+        _bots = CreateBots();
+        await Restore(ReadBotCheckpoint());
         var after = _engine.ComputeStateHash();
         logger.LogInformation("Crash simulation: seq={Sequence}, before={BeforeHash}, after={AfterHash}", _seq, before, after);
         if (!StringComparer.Ordinal.Equals(before, after) || beforeLedger != _ledger.Hash()) throw new InvalidDataException("Crash recovery hash mismatch.");
-        return ValueTask.FromResult(true);
+        return true;
     }, ct);
 
     private async Task<T> InvokeOrder<T>(Func<ValueTask<T>> work, CancellationToken ct)
@@ -287,7 +292,7 @@ internal sealed partial class MarketLoop(
         }
     }
 
-    public override Task StartAsync(CancellationToken cancellationToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -295,20 +300,22 @@ internal sealed partial class MarketLoop(
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             _header = JournalHeader.Create(configuration.Value.BasePrice, new TickSizeTable());
             _bots = CreateBots();
+            BotCheckpoint? checkpoint = null;
             if (File.Exists(_path))
             {
                 _header = _header with { MarketGeneration = JournalReader.Read(_path).Header.MarketGeneration };
-                Restore(rebuildBots: true);
+                checkpoint = ReadBotCheckpoint();
+                await Restore(checkpoint);
             }
             else StartEmpty(time.GetUtcNow());
-            RestartClock();
+            RestartClock(checkpoint);
             if (MarketOptions.TryParseResetTime(configuration.Value.DailyResetLocalTime, out var localTime))
             {
                 _seoul = TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul");
                 _resetTime = localTime;
                 ScheduleDailyReset(time.GetUtcNow());
             }
-            return base.StartAsync(cancellationToken);
+            await base.StartAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -377,11 +384,12 @@ internal sealed partial class MarketLoop(
         logger.LogInformation("Market started: restoredFromJournal=false, seq=0");
     }
 
-    private void RestartClock()
+    private void RestartClock(BotCheckpoint? checkpoint = null)
     {
-        _timeAtStart = _projection.LogicalTimeMs;
+        _timeAtStart = Math.Max(_projection.LogicalTimeMs, checkpoint?.At ?? 0);
         _timeOrigin = time.GetTimestamp();
-        _nextBotTick = (_timeAtStart / LiveBots.TickMs + 1) * LiveBots.TickMs;
+        _nextBotTick = checkpoint is null ? (_timeAtStart / LiveBots.TickMs + 1) * LiveBots.TickMs
+            : checkpoint.NextTick + (checkpoint.Selection is null ? LiveBots.TickMs : 0);
     }
 
     private void ScheduleDailyReset(DateTimeOffset now)
@@ -452,25 +460,89 @@ internal sealed partial class MarketLoop(
         return true;
     }
 
-    private void Restore(bool rebuildBots = false)
+    private sealed record BotCheckpoint(Guid? Generation, long Sequence, long At, long NextTick,
+        Scenario? Selection, long Seed, double Intensity, LiveBots.State State);
+
+    private string BotStatePath => _path + ".bots";
+
+    private BotCheckpoint? ReadBotCheckpoint()
+    {
+        if (_bots is null || !File.Exists(BotStatePath)) return null;
+        var checkpoint = JsonSerializer.Deserialize<BotCheckpoint>(File.ReadAllBytes(BotStatePath))
+            ?? throw new InvalidDataException("Missing bot checkpoint.");
+        if (checkpoint.Generation != _header.MarketGeneration) return null;
+        if (checkpoint.Seed != configuration.Value.BotSeed || checkpoint.Intensity != configuration.Value.BotIntensity)
+            throw new InvalidDataException("Bot seed or intensity differs from the current round checkpoint.");
+        return checkpoint;
+    }
+
+    private BotCheckpoint CheckpointBots(long at, Scenario? selection)
+    {
+        // Record intent and the pre-transition strategy state before any journal append.
+        // A process crash leaves either the previous checkpoint or this complete checkpoint.
+        var state = new BotCheckpoint(_header.MarketGeneration, _seq, at, _nextBotTick,
+            selection, configuration.Value.BotSeed, configuration.Value.BotIntensity, _bots!.Capture());
+        var temp = BotStatePath + ".tmp";
+        using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(file, state);
+            file.Flush(flushToDisk: true);
+        }
+        File.Move(temp, BotStatePath, overwrite: true);
+        return state;
+    }
+
+    private async Task Restore(BotCheckpoint? checkpoint)
     {
         LoadRound(time.GetUtcNow(), restoring: true);
         _writer = JournalWriter.OpenExisting(_path, _header);
-        var projection = new MarketProjection();
-        var restored = Recovery.Restore(_path, expectedHeader: _header,
-            observe: (command, events) =>
+        _engine = _header.CreateEngine();
+        _projection = new();
+        using var commands = JournalReader.Read(_path, expectedHeader: _header).Commands.GetEnumerator();
+        var hasCommand = commands.MoveNext();
+        if (checkpoint is not null)
+        {
+            if (checkpoint.Sequence < 0 || checkpoint.Sequence > _writer.LastSequence)
+                throw new InvalidDataException("Bot checkpoint is outside the active journal.");
+            while (hasCommand && commands.Current.Sequence <= checkpoint.Sequence) ReplayNext();
+            _bots!.Restore(checkpoint.State);
+            // Re-run the single saved tick/selection at its original journal boundary. Its recorded prefix
+            // must match exactly; after EOF only the missing suffix is durably appended.
+            await ApplyBotTransition(checkpoint, expected =>
             {
-                projection.Apply(command, events, publish: false);
-                _ledger.Apply(command, events);
-                if (rebuildBots) _bots?.Observe(command, events);
+                if (hasCommand)
+                {
+                    if (expected != commands.Current)
+                        throw new InvalidDataException("Bot checkpoint does not match the active journal.");
+                    ReplayNext();
+                }
+                else
+                {
+                    _writer.Append(expected);
+                    Replay(expected);
+                }
+                return Task.CompletedTask;
             });
+        }
+        while (hasCommand) ReplayNext();
         _ledger.VerifyOpenHolds();
-        _projection = projection;
-        _engine = restored.Engine;
-        _seq = restored.LastSequence;
         _restored = true;
         RefreshRanking(time.GetUtcNow());
-        logger.LogInformation("Market restored: restoredFromJournal=true, seq={Sequence}, hash={Hash}", _seq, restored.StateHash);
+        logger.LogInformation("Market restored: restoredFromJournal=true, seq={Sequence}, hash={Hash}", _seq, _engine.ComputeStateHash());
+
+        void ReplayNext()
+        {
+            Replay(commands.Current);
+            hasCommand = commands.MoveNext();
+        }
+        void Replay(OrderCommand command)
+        {
+            var events = _engine.Process(command);
+            _seq = command.Sequence;
+            _bots?.Observe(command, events);
+            _projection.Apply(command, events, publish: false);
+            _ledger.Apply(command, events);
+        }
     }
 
     private long LogicalNow() => checked(_timeAtStart + (long)time.GetElapsedTime(_timeOrigin).TotalMilliseconds * configuration.Value.Speed);
@@ -490,42 +562,47 @@ internal sealed partial class MarketLoop(
         if (_projection.Vi is not null)
             await Process(new AdvanceTime(checked(_seq + 1), LogicalNow()));
         if (_bots is not null && !_botBatchQueued && _nextBotTick <= LogicalNow())
-            _botBatchQueued = _requests.Writer.TryWrite(new BotBatch(RunBots));
+            _botBatchQueued = _requests.Writer.TryWrite(new BotBatch(RunBotTicks));
         await PublishSnapshotIfDue();
-    }
-
-    private async Task RunBots()
-    {
-        _botBatchQueued = false;
-        var attempts = _journalAttempts;
-        try { await RunBotTicks(); }
-        catch (Exception ex) when (_journalAttempts == attempts && !_stopping.IsCancellationRequested)
-        { logger.LogWarning("Discarding bot batch that did not reach the journal ({FailureType})", ex.GetType().Name); }
     }
 
     private async Task RunBotTicks()
     {
+        _botBatchQueued = false;
         var now = LogicalNow();
         // At most one bounded batch is queued; yield to REST after each batch.
         for (var i = 0; i < 20 && _nextBotTick <= now && !_stopping.IsCancellationRequested; i++)
         {
             var tick = _nextBotTick;
-            _nextBotTick += LiveBots.TickMs;
-            await _bots!.Step(tick, _engine, id => CancelBot(id, tick), async (account, side, price, quantity) =>
+            // Even idle active scenarios need a durable clock; coalesce idle ticks while catching up.
+            var lastInBatch = i == 19 || tick + LiveBots.TickMs > now;
+            if (_bots!.ChangesOnTick(tick) || lastInBatch && _bots.CurrentScenario != Scenario.Calm)
             {
-                var next = checked(_seq + 1);
-                await Process(new PlaceLimitOrder(OrderId(next), side,
-                    price, quantity, "bot:" + account, next, Math.Max(tick, _projection.LogicalTimeMs)));
-            });
+                var checkpoint = CheckpointBots(tick, selection: null);
+                await ApplyBotTransition(checkpoint, ApplyLiveBotCommand);
+            }
+            _nextBotTick += LiveBots.TickMs;
         }
     }
 
-    private async Task CancelBot(string id, long logicalTime) =>
-        await Process(new CancelOrder(id, checked(_seq + 1), Math.Max(logicalTime, _projection.LogicalTimeMs)));
+    private ValueTask ApplyBotTransition(BotCheckpoint checkpoint, Func<OrderCommand, Task> apply)
+    {
+        var at = checkpoint.At;
+        Task Cancel(string id) => apply(new CancelOrder(id, checked(_seq + 1), Math.Max(at, _projection.LogicalTimeMs)));
+        Task Place(string account, Side side, long price, long quantity)
+        {
+            var next = checked(_seq + 1);
+            return apply(new PlaceLimitOrder(OrderId(next), side, price, quantity,
+                "bot:" + account, next, Math.Max(at, _projection.LogicalTimeMs)));
+        }
+        return checkpoint.Selection is { } scenario ? _bots!.Select(scenario, at, Cancel)
+            : _bots!.Step(at, _engine, Cancel, Place);
+    }
+
+    private async Task ApplyLiveBotCommand(OrderCommand command) => await Process(command);
 
     private async Task<IReadOnlyList<EngineEvent>> Process(OrderCommand command)
     {
-        _journalAttempts++; // An I/O error may follow a partial write, so never suppress append failures.
         var phaseStarted = Stopwatch.GetTimestamp();
         _writer!.Append(command);
         metrics.JournalElapsed(phaseStarted);

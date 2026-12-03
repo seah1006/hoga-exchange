@@ -17,7 +17,43 @@ internal sealed class LiveBots(long seed, long basePrice, double intensity = 1.0
     private long _fair = basePrice, _previousClose = basePrice, _downStreak;
     private long _expires;
     private bool _fired;
+    private long _fairDraws, _panicQuotes;
+    private long? _previousPanicOffer;
+    private readonly long[] _regularQuotes = new long[3];
     internal Scenario CurrentScenario { get; private set; }
+
+    internal sealed record State(Scenario Scenario, long Expires, bool Fired, long Fair, long PreviousClose,
+        long DownStreak, long FairDraws, long[] RegularQuotes, long PanicQuotes, long? PreviousPanicOffer);
+
+    internal State Capture() => new(CurrentScenario, _expires, _fired, _fair, _previousClose,
+        _downStreak, _fairDraws, _regularQuotes.ToArray(), _panicQuotes, _previousPanicOffer);
+
+    // Only called on fresh strategies. Inventory and open orders are independently replayed from the journal.
+    internal void Restore(State state)
+    {
+        CurrentScenario = state.Scenario;
+        (_expires, _fired, _fair, _previousClose, _downStreak) =
+            (state.Expires, state.Fired, state.Fair, state.PreviousClose, state.DownStreak);
+        for (; _fairDraws < state.FairDraws; _fairDraws++) _fairStream.NextBelow(3);
+        // Each non-null requote consumes the same draws regardless of market inputs, including an empty Momentum quote.
+        // Use the strategies themselves so rejection sampling stays identical and no private RNG API is needed.
+        if (state.RegularQuotes.Length != _regular.Length) throw new InvalidDataException("Invalid bot quote counters.");
+        for (var i = 0; i < _regular.Length; i++)
+            for (; _regularQuotes[i] < state.RegularQuotes[i]; _regularQuotes[i]++)
+                _regular[i].Requote(new(1_000, state.Fair, state.PreviousClose, state.PreviousClose, 0, state.Fair));
+        if (state.PreviousPanicOffer is long offer)
+        {
+            // With last price = offer + 200 and lower limit = offer, the quote always restores the exact raw offer.
+            var view = new MarketView(1_000, state.Fair, offer + 200, state.PreviousClose, 2, offer);
+            for (; _panicQuotes < state.PanicQuotes; _panicQuotes++) _panic.Requote(view);
+            _previousPanicOffer = offer;
+        }
+    }
+
+    private long StrategyStep(long tick) => (long)Math.Floor(tick / TickMs * intensity);
+    internal bool ChangesOnTick(long tick) => StrategyStep(tick) > StrategyStep(tick - TickMs) ||
+        (CurrentScenario != Scenario.Calm && tick >= _expires) ||
+        (!_fired && (CurrentScenario == Scenario.FatFinger || CurrentScenario == Scenario.PanicSell && tick % 1_000 == 0));
 
     public async ValueTask Select(Scenario scenario, long now, Func<string, Task> cancel)
     {
@@ -33,27 +69,38 @@ internal sealed class LiveBots(long seed, long basePrice, double intensity = 1.0
     {
         if (CurrentScenario != Scenario.Calm && tick >= _expires) await Select(Scenario.Calm, tick, cancel);
         // Only the regular strategy clock slows down; the market and scenario clock do not.
-        var strategyStep = (long)Math.Floor(tick / TickMs * intensity);
-        var regularDue = strategyStep > (long)Math.Floor((tick / TickMs - 1) * intensity);
+        var strategyStep = StrategyStep(tick);
+        var regularDue = strategyStep > StrategyStep(tick - TickMs);
         if (regularDue)
         {
             _fair = Math.Clamp(_fair + 10 * (_fairStream.NextBelow(3) - 1), engine.LowerLimit, engine.UpperLimit);
-            foreach (var bot in _regular)
-                if (bot.Requote(View(strategyStep * TickMs, engine)) is { } quotes) await Requote(bot, quotes);
+            _fairDraws++;
+            for (var i = 0; i < _regular.Length; i++)
+                if (_regular[i].Requote(View(strategyStep * TickMs, engine)) is { } quotes)
+                {
+                    _regularQuotes[i]++;
+                    await Requote(_regular[i], quotes);
+                }
         }
         if (!_fired && CurrentScenario == Scenario.FatFinger)
         {
             _fired = true;
             // Prime an empty/early book without waiting for the first slow maker refresh (demo policy).
             if (intensity < 1 && _regular[0].LiveOrders.Count == 0)
+            {
+                _regularQuotes[0]++;
                 await Requote(_regular[0], _regular[0].Requote(View(500, engine))!);
+            }
             await Requote(_fatFinger, _fatFinger.Requote(View(60_000, engine))!);
         }
         if (!_fired && CurrentScenario == Scenario.PanicSell && tick % 1_000 == 0)
         {
             _fired = true;
             // Selecting the scenario simulates two down ticks (임의 지정), so the demo fires once even in a rising market.
-            await Requote(_panic, _panic.Requote(View(tick, engine) with { DownStreak = Math.Max(2, _downStreak) })!);
+            var quotes = _panic.Requote(View(tick, engine) with { DownStreak = Math.Max(2, _downStreak) })!;
+            _panicQuotes++;
+            _previousPanicOffer = quotes[0].Price;
+            await Requote(_panic, quotes);
         }
         if (regularDue && strategyStep % 10 == 0)
         {
