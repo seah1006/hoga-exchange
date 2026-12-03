@@ -2,7 +2,7 @@
 
 - 완료 1: 접속별 FIFO. 시장 루프에서 초기 캔들→체결→스냅샷→계좌를 복사하고 같은 루프 경계에서 접속 등록. 루프 밖 단일 송신자가 초기 묶음을 전송한 다음 해당 접속 큐의 공개·개인 변경을 보내므로 그룹 가입 경합에서 생길 누락·중복·추월이 없다. 느린 접속은 다른 접속과 주문을 막지 않는다. 큐가 넘치거나 전송에 실패하면 해당 접속만 종료한다.
 - 다음: 4(봇 상태), 5(설명 인덱스).
-- 막힌 것: 없음.
+- 미완료: 4·5는 아직 코드 변경하지 않음.
 - 검증: `dotnet build HogaExchange.slnx -warnaserror --no-restore` 경고/오류 0; `dotnet test HogaExchange.slnx --no-build --filter 'FullyQualifiedName~SlowInitialHistory|FullyQualifiedName~HistoryIsSentOnly'` 서버 이력 회귀 2개 통과. 앞선 서버 전체 실행에서 54개 통과.
 
 - 완료 2: Place/Cancel이 큐 진입 전에 세대를 읽고 실행 직전 재검사한다. 불일치는 저널에 닿기 전에 기존 HTTP 503 `ServiceUnavailable` 경로로 거부한다. 제안: 장 변경을 별도로 안내하려면 계약 작업에서 503 사유를 구분한다.
@@ -10,3 +10,8 @@
 
 - 완료 3: 기본 저널의 기존 보관명은 유지하고, 사용자 지정 저널의 보관명에는 원본 파일명 전체를 붙인다. 정확한 접두사와 유효한 타임스탬프만 삭제 후보로 삼는다. 제안: 기본 경로 외 아카이브도 운영 ZIP에 넣으려면 범위 밖인 AccountMarket의 백업 탐색을 같은 규칙으로 후속 변경한다.
 - 검증 3: `dotnet build HogaExchange.slnx -warnaserror --no-restore -m:1 -nr:false` 경고/오류 0; `dotnet test HogaExchange.slnx --no-build -m:1 --filter 'FullyQualifiedName~ResetPrunesOnly|FullyQualifiedName~AdminReset|FullyQualifiedName~FailedJournalMove'` 서버 3개 통과.
+
+- 이어서 4: 저널에는 시나리오 선택, 만료·발동 여부, 주문 없는 봇 틱이 남지 않아 저널만으로는 동일한 진행을 복원할 수 없다. `Observe`로 재고·오픈 주문은 복구 가능하다. 세대·시퀀스로 식별하는 원자적 상태 파일을 설계하고, 저널 기록 중간에 프로세스가 끊겨도 시나리오 중복 발동/유실이 발생하지 않는 복구 경계를 검증한다. 난수 스트림과 PanicSeller의 직전 호가가 비공개여서 정확한 복원은 공개 동작 재생 또는 별도 접근자 승인 필요 여부를 먼저 검토한다. `AccountMarket` 수정은 범위 밖이므로 백업 ZIP에 상태 파일을 넣는 변경은 별도 제안으로 남긴다.
+- 이어서 5: 저널에 실제 존재했던 만료 주문만 같은 소유자에 한해 `Expired`로 반환해야 한다(다른 소유자, 비주문 시퀀스, 이전 세대는 모두 NotFound 유지). 투영에서 eviction 시 소유자 색인을 만들고 replay에서 같은 방식으로 재구축한 뒤 스캔과 rotation semaphore를 제거하는 방법을 검토한다.
+
+- 1~3 통합 확인: `dotnet build HogaExchange.slnx -warnaserror -m:1 -nr:false` 경고·오류 0. `git diff --stat dev/service...HEAD`와 `git diff --check dev/service...HEAD`로 수정 허용 경로만 변경 확인. `dotnet test HogaExchange.slnx -m:1 -nr:false` 전체 통과: Engine 103, Bots 14, Journal 34, Server 56(기존 53 + 회귀 3), 총 207개.
