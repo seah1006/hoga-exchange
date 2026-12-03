@@ -11,7 +11,7 @@ public sealed class MarketHub : Hub
         try
         {
             var market = Context.GetHttpContext()!.RequestServices.GetRequiredService<MarketLoop>();
-            await market.Unsubscribe(Context.ConnectionId);
+            await market.Disconnect(Context.ConnectionId);
         }
         catch (Exception ex) when (ex is MarketUnavailableException or TimeoutException or ObjectDisposedException) { }
     }
@@ -21,9 +21,9 @@ public sealed class MarketHub : Hub
         try
         {
             var market = Context.GetHttpContext()!.RequestServices.GetRequiredService<MarketLoop>();
-            if (!await market.Subscribe(Context.ConnectionId, Context.UserIdentifier, Context.User?.FindFirst("AspNet.Identity.SecurityStamp")?.Value, Context.ConnectionAborted)) Context.Abort();
+            if (!await market.Subscribe(Context.ConnectionId, Context.UserIdentifier, Context.User?.FindFirst("AspNet.Identity.SecurityStamp")?.Value, Context.ConnectionAborted, Context.Abort)) Context.Abort();
         }
-        catch (Exception ex) when (ex is MarketUnavailableException or TimeoutException)
+        catch (Exception ex) when (ex is MarketUnavailableException or TimeoutException or OperationCanceledException)
         { Context.Abort(); }
     }
 }

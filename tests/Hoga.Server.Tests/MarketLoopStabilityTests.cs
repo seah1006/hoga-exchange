@@ -1,0 +1,77 @@
+using System.Text.Json;
+using System.Threading.Channels;
+using Hoga.Engine;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Hoga.Server.Tests;
+
+public sealed partial class MarketTests
+{
+    [Fact]
+    public async Task SlowInitialHistoryDoesNotBlockOtherClientsOrOrdersAndCannotBeOvertaken()
+    {
+        using var factory = new MarketFactory(frozen: true);
+        var hub = new TestHub();
+        using var app = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IHubContext<MarketHub>>(hub)));
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ct = timeout.Token;
+        var slow = loop.Subscribe("slow", null, null, ct);
+        try
+        {
+            await hub.SlowStarted.Task.WaitAsync(ct);
+            Assert.True(await loop.Subscribe("fast", null, null, ct));
+            var order = JsonSerializer.SerializeToElement(await loop.Place("rest", Side.Buy, 10_000, 1, ct));
+            Assert.True(order.GetProperty("accepted").GetBoolean());
+            Assert.Equal(("bookSnapshot", 0L), await hub.Fast.Reader.ReadAsync(ct));
+            Assert.Equal(("bookSnapshot", 1L), await hub.Fast.Reader.ReadAsync(ct));
+            Assert.False(slow.IsCompleted);
+            hub.ReleaseSlow.TrySetResult();
+            Assert.True(await slow);
+            Assert.Equal(("bookSnapshot", 0L), await hub.Slow.Reader.ReadAsync(ct));
+            Assert.Equal(("bookSnapshot", 1L), await hub.Slow.Reader.ReadAsync(ct));
+        }
+        finally
+        {
+            hub.ReleaseSlow.TrySetResult();
+            await loop.Disconnect("fast");
+            await loop.Disconnect("slow");
+        }
+    }
+
+    private sealed class TestHub : IHubContext<MarketHub>, IHubClients
+    {
+        public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseSlow { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Channel<(string, long)> Slow { get; } = Channel.CreateUnbounded<(string, long)>();
+        public Channel<(string, long)> Fast { get; } = Channel.CreateUnbounded<(string, long)>();
+        public IHubClients Clients => this;
+        public IGroupManager Groups => throw new NotSupportedException();
+        public IClientProxy Client(string id) => new TestClient(this, id == "slow");
+        public IClientProxy All => throw new NotSupportedException();
+        public IClientProxy AllExcept(IReadOnlyList<string> ids) => throw new NotSupportedException();
+        IClientProxy IHubClients<IClientProxy>.Clients(IReadOnlyList<string> ids) => throw new NotSupportedException();
+        public IClientProxy Group(string group) => throw new NotSupportedException();
+        IClientProxy IHubClients<IClientProxy>.Groups(IReadOnlyList<string> groups) => throw new NotSupportedException();
+        public IClientProxy GroupExcept(string group, IReadOnlyList<string> ids) => throw new NotSupportedException();
+        public IClientProxy User(string id) => throw new NotSupportedException();
+        public IClientProxy Users(IReadOnlyList<string> ids) => throw new NotSupportedException();
+
+        private sealed class TestClient(TestHub hub, bool slow) : IClientProxy
+        {
+            public async Task SendCoreAsync(string method, object?[] args, CancellationToken ct = default)
+            {
+                if (slow)
+                {
+                    hub.SlowStarted.TrySetResult();
+                    await hub.ReleaseSlow.Task.WaitAsync(ct);
+                }
+                var seq = JsonSerializer.SerializeToElement(args[0]).GetProperty("seq").GetInt64();
+                await (slow ? hub.Slow : hub.Fast).Writer.WriteAsync((method, seq), ct);
+            }
+        }
+    }
+}

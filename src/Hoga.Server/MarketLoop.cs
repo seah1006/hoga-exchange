@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using Hoga.Server.Operations;
@@ -46,6 +47,7 @@ internal sealed partial class MarketLoop(
     });
 
     // Only ExecuteAsync and work run by it access the engine, journal, and projections.
+    private readonly ConcurrentDictionary<string, Subscription> _subscriptions = new(StringComparer.Ordinal);
     private MatchingEngine _engine = null!;
     private MarketProjection _projection = null!;
     private JournalWriter? _writer;
@@ -128,35 +130,117 @@ internal sealed partial class MarketLoop(
         seq = _seq, stateHash = _engine.ComputeStateHash(), ledgerHash = _ledger.Hash(), restoredFromJournal = _restored
     }, ct);
 
-    internal Task<bool> Subscribe(string id, string? owner, string? stamp, CancellationToken ct) => Invoke(async () =>
+    internal async Task<bool> Subscribe(string id, string? owner, string? stamp, CancellationToken ct, Action? abort = null)
     {
-        using var send = CancellationTokenSource.CreateLinkedTokenSource(_stopping, ct);
-        send.CancelAfter(TimeSpan.FromSeconds(1));
+        var subscription = new Subscription();
+        var registered = false;
         try
         {
-            // Subscribe in the same loop so the initial state cannot be overtaken by a change broadcast.
-            if (owner is not null)
+            var initial = await Invoke(async () =>
             {
-                using var scope = scopes.CreateScope();
-                var users = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<Member>>();
-                if (await users.FindByIdAsync(owner) is not { } member || member.SecurityStamp != stamp || _withdrawn.Contains(owner))
-                    owner = null;
+                if (owner is not null)
+                {
+                    using var scope = scopes.CreateScope();
+                    var users = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<Member>>();
+                    if (await users.FindByIdAsync(owner) is not { } member || member.SecurityStamp != stamp || _withdrawn.Contains(owner))
+                        owner = null;
+                }
+                ct.ThrowIfCancellationRequested();
+                var history = _projection.Candles.Select(p => ("candle", p))
+                    .Concat(_projection.Trades.Select(p => ("trade", p)))
+                    .Append(("bookSnapshot", _projection.Snapshot(_engine, _seq))).ToList();
+                if (owner is not null) history.Add(("accountUpdate", AccountView(owner)));
+                // Both the copied initial state and registration share the market's single-writer boundary.
+                if (!_subscriptions.TryAdd(id, subscription)) throw new InvalidOperationException("Duplicate market subscription.");
+                if (subscription.Closed) _subscriptions.TryRemove(new KeyValuePair<string, Subscription>(id, subscription));
+                else if (owner is not null) _online[id] = owner;
+                return history;
+            }, ct, readOnly: true);
+            registered = true;
+            _ = Deliver(id, subscription, initial, ct, abort);
+            return await subscription.Initial.Task.WaitAsync(ct);
+        }
+        finally
+        {
+            if (!registered)
+            {
+                subscription.Close();
+                _subscriptions.TryRemove(new KeyValuePair<string, Subscription>(id, subscription));
             }
+        }
+    }
+
+    internal async Task Disconnect(string id)
+    {
+        if (_subscriptions.TryRemove(id, out var subscription)) subscription.Close();
+        await Unsubscribe(id);
+    }
+
+    private async Task Deliver(string id, Subscription subscription, List<(string Name, object Payload)> initial,
+        CancellationToken ct, Action? abort)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_stopping, ct);
+        try
+        {
             var client = hub.Clients.Client(id);
-            foreach (var candle in _projection.Candles) await client.SendAsync("candle", candle, send.Token);
-            foreach (var trade in _projection.Trades) await client.SendAsync("trade", trade, send.Token);
-            await client.SendAsync("bookSnapshot", _projection.Snapshot(_engine, _seq), send.Token);
-            if (owner is not null && !_withdrawn.Contains(owner)) await client.SendAsync("accountUpdate", AccountView(owner), send.Token);
-            await hub.Groups.AddToGroupAsync(id, MarketHub.Group, send.Token);
-            if (owner is not null && !_withdrawn.Contains(owner)) _online[id] = owner;
-            return true;
+            using (var send = Deadline())
+                foreach (var (name, payload) in initial) await Send(name, payload, send.Token);
+            subscription.Initial.TrySetResult(true);
+            await foreach (var (name, payload) in subscription.Pending.Reader.ReadAllAsync(lifetime.Token))
+            {
+                if (subscription.Closed) break;
+                using var send = Deadline();
+                await Send(name, payload, send.Token);
+            }
+
+            CancellationTokenSource Deadline()
+            {
+                var send = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                send.CancelAfter(TimeSpan.FromSeconds(1));
+                return send;
+            }
+            Task Send(string name, object payload, CancellationToken token) =>
+                client.SendAsync(name, payload, token).WaitAsync(token);
         }
         catch (Exception ex)
         {
-            logger.LogWarning("Market subscription delivery failed ({FailureType})", ex.GetType().Name);
-            return false;
+            if (!lifetime.IsCancellationRequested)
+            {
+                logger.LogWarning("Market subscription delivery failed ({FailureType})", ex.GetType().Name);
+                abort?.Invoke();
+            }
         }
-    }, ct, readOnly: true);
+        finally
+        {
+            subscription.Initial.TrySetResult(false);
+            _subscriptions.TryRemove(new KeyValuePair<string, Subscription>(id, subscription));
+            subscription.Close();
+        }
+    }
+
+    private sealed class Subscription
+    {
+        internal TaskCompletionSource<bool> Initial { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Channel<(string Name, object Payload)> Pending { get; } =
+            Channel.CreateBounded<(string, object)>(new BoundedChannelOptions(256) // 임의 지정: pending live messages per connection.
+            {
+                SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false
+            });
+
+        private int _closed;
+        internal bool Closed => Volatile.Read(ref _closed) != 0;
+        internal void Close()
+        {
+            Interlocked.Exchange(ref _closed, 1);
+            Pending.Writer.TryComplete();
+        }
+
+        internal void Enqueue(string name, object payload)
+        {
+            if (!Closed && !Pending.Writer.TryWrite((name, payload)))
+                Pending.Writer.TryComplete(new InvalidOperationException("Market delivery queue full."));
+        }
+    }
 
     internal Task Crash(CancellationToken ct) => Invoke(() =>
     {
@@ -347,7 +431,7 @@ internal sealed partial class MarketLoop(
         finally { _expiredRead.Release(); }
         backup.AfterReset(time.GetUtcNow());
         await Broadcast("marketReset", new { symbol = "HOGA", atUtc = now.UtcDateTime, reason });
-        foreach (var id in _online.Values.Distinct(StringComparer.Ordinal)) await PublishAccount(id);
+        foreach (var id in _online.Values.Distinct(StringComparer.Ordinal)) QueueAccount(id);
         _snapshotPending = true;
         await PublishSnapshotIfDue();
         return true;
@@ -440,7 +524,7 @@ internal sealed partial class MarketLoop(
         var accounts = _ledger.Apply(command, events);
         if (events.Any(e => e is not OrderRejected) || command is AdvanceTime) _snapshotPending = true;
         foreach (var (name, payload) in messages) await Broadcast(name, payload);
-        foreach (var id in accounts) await PublishAccount(id);
+        foreach (var id in accounts) QueueAccount(id);
         await PublishSnapshotIfDue();
         return events;
     }
@@ -454,13 +538,18 @@ internal sealed partial class MarketLoop(
         await Broadcast("bookSnapshot", _projection.Snapshot(_engine, _seq));
     }
 
-    private async Task Broadcast(string name, object payload)
+    private Task Broadcast(string name, object payload)
     {
-        using var send = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
-        send.CancelAfter(TimeSpan.FromSeconds(1));
-        try { await hub.Clients.Group(MarketHub.Group).SendAsync(name, payload, send.Token); }
-        catch (Exception ex)
-        { logger.LogWarning("Market signal {Event} delivery failed ({FailureType})", name, ex.GetType().Name); }
+        foreach (var (_, subscription) in _subscriptions) subscription.Enqueue(name, payload);
+        return Task.CompletedTask;
+    }
+
+    private void QueueAccount(string owner)
+    {
+        object? payload = null;
+        foreach (var (id, account) in _online)
+            if (account == owner && _subscriptions.TryGetValue(id, out var subscription))
+                subscription.Enqueue("accountUpdate", payload ??= AccountView(owner));
     }
 
     private interface IRequest
