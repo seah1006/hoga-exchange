@@ -84,3 +84,9 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
   - task/TASK-011 `75fc7fe`: Accounts/, Auth/, Ranking/ 초안, MarketLoop·Program 수정
   - task/TASK-012 `e854b57`: Members.tsx, MemberOrders.tsx, mockMemberSource.ts, Orders.tsx 대체 중
   - task/TASK-013 `f10897b`: .github/workflows(ci, uptime), Operations/(메트릭·백업), pull_backup.ps1
+
+## 8. 학교 PC 진행 중 (2026-12-03, 다른 PC는 이 작업과 겹치지 않게)
+- 발표 12/10. main(presentation-v1 + MIT 라이선스 d496864)과 공개 서버는 발표까지 그대로. 새 작업은 모두 dev/service에서 갈라진다.
+- 웨이브 1 (학교 PC worktree, 진행 중): TASK-014 서버 루프 안정화(hoga-014), TASK-015 주문 멱등 키(hoga-015), TASK-003C 스냅샷 재구현(hoga-003c), TASK-016W 화면 날짜 경계(hoga-016w). 지시서는 docs/tasks/.
+- 다음 리뷰 번호는 REVIEW-9부터. 배포는 집 PC(서버 SSH 키는 학교 PC에 없음).
+- 3장 "다음 할 일"은 11/25 기준이라 일부 끝났다: 봇 운영 방식(1배속·빈도 0.10·05:00 초기화)과 비교 그래프 "1초 종가" 표기는 해결됨. 남은 P1 대조표는 학교 PC ~/dev/hoga-notes/P1_STATUS_2026-12.md(웨이브 1이 대부분 다룸).
