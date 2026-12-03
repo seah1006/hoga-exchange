@@ -182,6 +182,7 @@ public static class JournalReader
         JournalHeader header;
         try { header = line.Payload.Deserialize<JournalHeader>(JournalFormat.Json) ?? throw new JsonException("Null header."); }
         catch (JsonException ex) { throw new InvalidDataException("Invalid journal line 1 header.", ex); }
+        header.ValidateFormat(line.Payload.TryGetProperty("options", out _));
         if (expectedHeader is not null && header != expectedHeader)
             throw new InvalidDataException("Journal header does not match expected engine configuration.");
         var warnings = new List<DiscardedLine>();

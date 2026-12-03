@@ -141,20 +141,46 @@ public sealed class CommandRegistry
 
 public sealed record JournalHeader(int FormatVersion, long BasePrice, string TickSizeRuleId)
 {
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? MarketGeneration { get; init; }
 
-    public const int CurrentVersion = 1;
-    public static JournalHeader Create(long basePrice, ITickSizeRule rule) =>
-        new(CurrentVersion, basePrice, rule.RuleId);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JournalEngineOptions? Options { get; init; }
 
-    public MatchingEngine CreateEngine(Func<string, ITickSizeRule>? resolveRule = null)
+    public const int LegacyVersion = 1;
+    public const int CurrentVersion = 2;
+    public static JournalHeader Create(long basePrice, ITickSizeRule rule, EngineOptions? options = null) =>
+        options is null ? new(LegacyVersion, basePrice, rule.RuleId) :
+        new(CurrentVersion, basePrice, rule.RuleId)
+        { Options = new(options.ViEnabled, options.IsKospi200, options.RandomSeed) };
+
+    internal void ValidateFormat(bool optionsPresent)
     {
-        if (FormatVersion != CurrentVersion)
+        if (FormatVersion is not (LegacyVersion or CurrentVersion))
             throw new InvalidDataException($"Unsupported journal format version: {FormatVersion}");
+        if (FormatVersion == LegacyVersion ? optionsPresent : Options is null)
+            throw new InvalidDataException($"Invalid engine options for journal format version {FormatVersion}.");
+    }
+
+    internal EngineOptions EffectiveOptions => Options?.ToEngineOptions() ?? new();
+
+    public MatchingEngine CreateEngine(Func<string, ITickSizeRule>? resolveRule = null) =>
+        new(BasePrice, ResolveRule(resolveRule), EffectiveOptions);
+
+    internal ITickSizeRule ResolveRule(Func<string, ITickSizeRule>? resolveRule)
+    {
+        ValidateFormat(Options is not null);
         var rule = resolveRule is null ? new TickSizeTable() : resolveRule(TickSizeRuleId);
         if (rule is null || !StringComparer.Ordinal.Equals(rule.RuleId, TickSizeRuleId))
             throw new InvalidDataException($"Unsupported or mismatched tick rule: {TickSizeRuleId}");
-        return new MatchingEngine(BasePrice, rule);
+        return rule;
     }
+}
+
+public sealed record JournalEngineOptions(
+    [property: JsonPropertyName("viEnabled")] bool ViEnabled,
+    [property: JsonPropertyName("isKospi200")] bool IsKospi200,
+    [property: JsonPropertyName("randomSeed")] long RandomSeed)
+{
+    internal EngineOptions ToEngineOptions() => new(ViEnabled, IsKospi200, RandomSeed);
 }
