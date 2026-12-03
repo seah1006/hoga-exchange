@@ -181,7 +181,11 @@ public static class JournalReader
         catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException or InvalidOperationException)
         { throw new InvalidDataException($"Invalid journal line {number}: {ex.Message}", ex); }
     }
-    public static JournalContents Read(string path, CommandRegistry? registry = null, JournalHeader? expectedHeader = null)
+    public static JournalContents Read(string path, CommandRegistry? registry = null, JournalHeader? expectedHeader = null) =>
+        Read(path, registry, expectedHeader, null);
+
+    internal static JournalContents Read(string path, CommandRegistry? registry, JournalHeader? expectedHeader,
+        Action<long, JournalBinding>? observeBinding)
     {
         registry ??= CommandRegistry.CreateDefault();
         var first = Lines(path).FirstOrDefault();
@@ -194,10 +198,13 @@ public static class JournalReader
         header.ValidateFormat(line.Payload.TryGetProperty("options", out _));
         if (expectedHeader is not null && header != expectedHeader)
             throw new InvalidDataException("Journal header does not match expected engine configuration.");
+        var initialBinding = observeBinding is null ? null : JournalBinding.Start(first.Text, line.Checksum);
+        if (initialBinding is not null) observeBinding!(0, initialBinding);
         var warnings = new List<DiscardedLine>();
         IEnumerable<OrderCommand> Commands()
         {
             warnings.Clear();
+            var binding = initialBinding;
             foreach (var (number, text) in Lines(path).Skip(1))
             {
                 if (text is null) { warnings.Add(new(number, "Unterminated final record discarded (possible interrupted write).")); yield break; }
@@ -210,6 +217,11 @@ public static class JournalReader
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException or InvalidOperationException or UnknownCommandTypeException)
                 { throw new InvalidDataException($"Invalid journal line {number}, seq {record.Seq}: {ex.Message}", ex); }
+                if (binding is not null)
+                {
+                    binding = binding.Next(text, record.Checksum);
+                    observeBinding!(record.Seq, binding);
+                }
                 yield return command;
             }
         }
@@ -218,8 +230,12 @@ public static class JournalReader
 }
 
 public sealed record RecoveryResult(MatchingEngine Engine, long LastSequence, string StateHash,
-    IReadOnlyList<DiscardedLine> Warnings);
-public static class Recovery
+    IReadOnlyList<DiscardedLine> Warnings)
+{
+    public long? SnapshotSequence { get; init; }
+    public IReadOnlyList<SnapshotWarning> SnapshotWarnings { get; init; } = [];
+}
+public static partial class Recovery
 {
     internal static IReadOnlyList<EngineEvent> Apply(MatchingEngine engine, OrderCommand command)
     {
@@ -229,8 +245,10 @@ public static class Recovery
     }
     public static RecoveryResult Restore(string journalPath, CommandRegistry? registry = null,
         JournalHeader? expectedHeader = null, Func<string, ITickSizeRule>? resolveRule = null,
-        Action<OrderCommand, IReadOnlyList<EngineEvent>>? observe = null)
+        Action<OrderCommand, IReadOnlyList<EngineEvent>>? observe = null, string? snapshotDir = null)
     {
+        if (snapshotDir is not null)
+            return RestoreWithSnapshots(journalPath, snapshotDir, registry, expectedHeader, resolveRule, observe);
         var journal = JournalReader.Read(journalPath, registry, expectedHeader);
         var engine = journal.Header.CreateEngine(resolveRule);
         long seq = 0;
