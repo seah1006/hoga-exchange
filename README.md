@@ -29,3 +29,6 @@
 ## 주의
 - 교육·포트폴리오용 모의 거래소입니다. 실제 시장 데이터나 주문을 다루지 않으며 투자 조언이 아닙니다.
 - KRX 규정 요약은 한국거래소 공개 자료를 바탕으로 정리한 것이고, 공식 해석이 아닙니다. 단순화한 부분은 [RULES.md](docs/RULES.md)에 밝혀 둡니다.
+
+## 라이선스
+MIT. [LICENSE](LICENSE) 참고. 단, 화면의 TradingView Lightweight Charts는 Apache-2.0이며 화면에 출처를 표기한다.
