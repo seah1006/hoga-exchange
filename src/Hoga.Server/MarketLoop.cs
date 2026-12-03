@@ -79,7 +79,7 @@ internal sealed partial class MarketLoop(
     internal Task<T> Read<T>(Func<T> work, CancellationToken ct) =>
         Invoke(() => ValueTask.FromResult(work()), ct, readOnly: true);
 
-    internal Task<object> Place(string owner, Side side, long price, long quantity, CancellationToken ct) => Invoke(async () =>
+    internal Task<object> Place(string owner, Side side, long price, long quantity, CancellationToken ct) => InvokeOrder<object>(async () =>
     {
         var next = checked(_seq + 1);
         var id = OrderId(next);
@@ -93,7 +93,7 @@ internal sealed partial class MarketLoop(
             reason = failure?.Reason.ToString(), ruleId = failure?.RuleId };
     }, ct);
 
-    internal Task<object?> Cancel(string owner, string id, CancellationToken ct) => Invoke(async () =>
+    internal Task<object?> Cancel(string owner, string id, CancellationToken ct) => InvokeOrder<object?>(async () =>
     {
         if (!_projection.OwnsOrder(id, owner)) return (object?)null;
         var events = await Process(new CancelOrder(id, checked(_seq + 1), LogicalNow()));
@@ -257,6 +257,17 @@ internal sealed partial class MarketLoop(
         return ValueTask.FromResult(true);
     }, ct);
 
+    private async Task<T> InvokeOrder<T>(Func<ValueTask<T>> work, CancellationToken ct)
+    {
+        var generation = Volatile.Read(ref _generation);
+        var response = await Invoke<(bool Stale, T Result)>(async () => generation == _generation
+            ? (false, await work())
+            : (true, default!), ct);
+        if (response.Stale)
+            throw new MarketUnavailableException(new InvalidOperationException("The market generation changed before processing."));
+        return response.Result;
+    }
+
     private async Task<T> Invoke<T>(Func<ValueTask<T>> work, CancellationToken ct, bool readOnly = false, bool waitForCompletion = false)
     {
         ct.ThrowIfCancellationRequested();
@@ -410,7 +421,7 @@ internal sealed partial class MarketLoop(
                     throw new InvalidDataException("Journal sequence changed during failed rotation.");
                 return false;
             }
-            _generation++;
+            Interlocked.Increment(ref _generation);
             StartEmpty(now);
             try { File.Delete(previousRoundPath); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -42,6 +42,38 @@ public sealed partial class MarketTests
         }
     }
 
+    [Fact]
+    public async Task DailyResetRejectsAnOrderAndCancelAlreadyQueuedForTheOldMarket()
+    {
+        using var app = new MarketFactory(frozen: true, isolateJournal: true, dailyReset: "05:00");
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        var original = JsonSerializer.SerializeToElement(await loop.Place("rest", Side.Buy, 10_000, 1, ct));
+        var id = original.GetProperty("orderId").GetString()!;
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = loop.Read(() => { entered.TrySetResult(); release.Wait(ct); return true; }, ct);
+        try
+        {
+            await entered.Task.WaitAsync(ct);
+            var order = loop.Place("rest", Side.Buy, 10_000, 1, ct);
+            var cancel = loop.Cancel("rest", id, ct);
+            app.Clock.AddMilliseconds(1_000);
+            // The fake wall clock crosses 05:00 while a real PeriodicTimer cadence can elapse behind the gate.
+            await Task.Delay(250, ct);
+            release.Set();
+            await blocker;
+            await Assert.ThrowsAsync<MarketUnavailableException>(() => order);
+            await Assert.ThrowsAsync<MarketUnavailableException>(() => cancel);
+            Assert.Equal(0, await loop.Health(ct));
+            Assert.Single(app.Archives());
+            Assert.True(JsonSerializer.SerializeToElement(await loop.Place("rest", Side.Buy, 10_000, 1, ct))
+                .GetProperty("accepted").GetBoolean());
+        }
+        finally { release.Set(); }
+    }
+
     private sealed class TestHub : IHubContext<MarketHub>, IHubClients
     {
         public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
