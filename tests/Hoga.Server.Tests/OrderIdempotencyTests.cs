@@ -70,7 +70,7 @@ public sealed class OrderIdempotencyTests
         Assert.Equal("new-generation", await store.Execute("new", "o", b, "b", () => Value("new-generation")));
         var full = new OrderIdempotency(TimeProvider.System, capacity: 1);
         _ = full.Execute("g", "o", a, "b", () => new TaskCompletionSource<object>().Task);
-        await Assert.ThrowsAsync<MarketUnavailableException>(() => full.Execute("g", "o", b, "b", () => Value("bad")));
+        await Assert.ThrowsAsync<IdempotencyCapacityException>(() => full.Execute("g", "o", b, "b", () => Value("bad")));
     }
 
     [Fact]
@@ -88,5 +88,6 @@ public sealed class OrderIdempotencyTests
         Assert.Equal(1, calls);
     }
 }
+
 
 

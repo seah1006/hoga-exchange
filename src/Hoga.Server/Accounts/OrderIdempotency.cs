@@ -3,6 +3,7 @@ using Hoga.Engine;
 namespace Hoga.Server;
 
 internal sealed class IdempotencyKeyReusedException : Exception;
+internal sealed class IdempotencyCapacityException : Exception;
 
 internal sealed class OrderIdempotency(TimeProvider time, int capacity = 10_000, TimeSpan? retention = null)
 {
@@ -29,7 +30,7 @@ internal sealed class OrderIdempotency(TimeProvider time, int capacity = 10_000,
             while (_entries.Count >= capacity)
             {
                 var completed = _entries.Where(p => p.Value.Completion.Task.IsCompleted).OrderBy(p => p.Value.Sequence).FirstOrDefault();
-                if (completed.Value is null) return Task.FromException<object>(new MarketUnavailableException());
+                if (completed.Value is null) return Task.FromException<object>(new IdempotencyCapacityException());
                 _entries.Remove(completed.Key);
             }
             entry = new(body, ++_sequence, new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -56,8 +57,11 @@ internal sealed class OrderIdempotency(TimeProvider time, int capacity = 10_000,
 internal sealed partial class MarketLoop
 {
     // Keep completion independent of HTTP cancellation/timeout. Only this loop mutates the engine.
-    internal Task<object> PlaceIdempotent(OrderIdempotency keys, Guid key, string owner, Side side, long price, long quantity) =>
-        Invoke(() => new ValueTask<object>(keys.Execute(Generation, owner, key, $"{side}:{price}:{quantity}", async () =>
+    internal async Task<object> PlaceIdempotent(OrderIdempotency keys, Guid key, string owner, Side side, long price, long quantity)
+    {
+        var result = await Invoke(async () =>
+        {
+            try { return await keys.Execute(Generation, owner, key, $"{side}:{price}:{quantity}", async () =>
         {
             // Mirrors Place; this partial extension avoids editing TASK-014's MarketLoop.cs.
             var next = checked(_seq + 1);
@@ -70,6 +74,14 @@ internal sealed partial class MarketLoop
             var failure = events.OfType<OrderRejected>().SingleOrDefault();
             return (object)new { orderId = failure is null ? id : null, accepted = failure is null,
                 reason = failure?.Reason.ToString(), ruleId = failure?.RuleId };
-        })), CancellationToken.None, waitForCompletion: true);
+        }); }
+            catch (IdempotencyKeyReusedException ex) { return (object)ex; }
+            catch (IdempotencyCapacityException ex) { return (object)ex; }
+        }, CancellationToken.None, waitForCompletion: true);
+        if (result is IdempotencyKeyReusedException reused) throw reused;
+        if (result is IdempotencyCapacityException) throw new MarketUnavailableException();
+        return result;
+    }
 }
+
 

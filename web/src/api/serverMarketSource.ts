@@ -111,9 +111,10 @@ export class ServerMarketSource implements MemberSource {
     start()
   }
 
-  private async request<T>(path: string, { method = 'GET', body, admin = false, token }: { method?: string; body?: unknown; admin?: boolean; token?: string } = {}): Promise<T> {
+  private async request<T>(path: string, { method = 'GET', body, admin = false, token, idempotencyKey }: { method?: string; body?: unknown; admin?: boolean; token?: string; idempotencyKey?: string } = {}): Promise<T> {
     const headers = new Headers({ Accept: 'application/json' })
     if (token) headers.set('X-CSRF-TOKEN', token)
+    if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
     if (body !== undefined) headers.set('Content-Type', 'application/json')
     const key = admin ? readAdminKey() : ''
     if (key) headers.set('X-Admin-Key', key)
@@ -158,7 +159,7 @@ export class ServerMarketSource implements MemberSource {
     return pending
   }
 
-  private async mutate<T>(path: string, options: { method: 'POST' | 'DELETE'; body?: unknown; admin?: boolean }) {
+  private async mutate<T>(path: string, options: { method: 'POST' | 'DELETE'; body?: unknown; admin?: boolean; idempotencyKey?: string }) {
     const pending = this.csrf ?? this.refreshCsrf()
     try {
       return await this.request<T>(path, { ...options, token: await pending })
@@ -206,7 +207,19 @@ export class ServerMarketSource implements MemberSource {
   getRanking(round?: string) { return this.lookup<Ranking>(round ? `/api/ranking/${encodeURIComponent(round)}` : '/api/ranking') }
   getRankingRounds() { return this.request<string[]>('/api/ranking/rounds') }
 
-  placeOrder(order: OrderRequest) { return this.mutate<OrderResponse>('/api/orders', { method: 'POST', body: order }) }
+  async placeOrder(order: OrderRequest) {
+    const idempotencyKey = crypto.randomUUID()
+    const body = { ...order }
+    // 최대 2회 재시도(임의 지정). CSRF 재발급 때도 같은 주문 키를 유지한다.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.mutate<OrderResponse>('/api/orders', { method: 'POST', body, idempotencyKey })
+      } catch (error) {
+        if (attempt >= 2 || !(error instanceof MarketApiError) ||
+          !(error.status === 504 || (error.status === 0 && error.code === 'NetworkError'))) throw error
+      }
+    }
+  }
   cancelOrder(orderId: string) { return this.mutate<CancelResponse>(`/api/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' }) }
   getExplanation(orderId: string) { return this.lookup<Explanation>(`/api/orders/${encodeURIComponent(orderId)}/explanation`) }
   getExperimentSummary() { return this.request<ExperimentSummary>('/api/experiments/summary') }
