@@ -402,11 +402,14 @@ internal sealed partial class MarketLoop(
             if (!await SaveRound(now)) return false;
             var previousRoundPath = RoundPath;
             var directory = Path.GetDirectoryName(_path)!;
+            var journalName = Path.GetFileName(_path);
+            // Preserve default archives (including operations backups); custom names have a separate namespace.
+            var archivePrefix = journalName == "market.jsonl" ? "market-" : journalName + ".archive-";
             var archiveTime = TimeZoneInfo.ConvertTime(now, _seoul ?? TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul"));
             string archive;
             do
             {
-                archive = Path.Combine(directory, "market-" + archiveTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".jsonl");
+                archive = Path.Combine(directory, archivePrefix + archiveTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".jsonl");
                 archiveTime = archiveTime.AddSeconds(1); // Same-second admin resets must never overwrite an archive.
             }
             while (File.Exists(archive));
@@ -428,9 +431,10 @@ internal sealed partial class MarketLoop(
             { logger.LogWarning("Could not prune previous round metadata"); }
             _bots = CreateBots();
             RestartClock();
-            foreach (var old in Directory.EnumerateFiles(directory, "market-????????-??????.jsonl")
+            foreach (var old in Directory.EnumerateFiles(directory, archivePrefix + "????????-??????.jsonl")
                 .Where(p => p != _path && p != archive)
-                .Where(p => DateTime.TryParseExact(Path.GetFileName(p), "'market-'yyyyMMdd-HHmmss'.jsonl'",
+                .Where(p => Path.GetFileName(p).StartsWith(archivePrefix, StringComparison.Ordinal) &&
+                    DateTime.TryParseExact(Path.GetFileName(p).AsSpan(archivePrefix.Length), "yyyyMMdd-HHmmss'.jsonl'",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
                 .OrderDescending(StringComparer.Ordinal).Skip(1)) // 임의 지정: retain this archive plus the latest previous one.
             {

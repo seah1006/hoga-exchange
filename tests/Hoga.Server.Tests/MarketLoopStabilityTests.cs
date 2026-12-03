@@ -74,6 +74,32 @@ public sealed partial class MarketTests
         finally { release.Set(); }
     }
 
+    [Fact]
+    public async Task ResetPrunesOnlyArchivesForTheConfiguredJournal()
+    {
+        using var directory = new TempMarketDirectory();
+        var path = Path.Combine(directory.Path, "market-a.jsonl");
+        var foreign = Path.Combine(directory.Path, "market-b.jsonl.archive-20260101-000000.jsonl");
+        var legacy = Path.Combine(directory.Path, "market-20260101-000000.jsonl");
+        var invalid = Path.Combine(directory.Path, "market-a.jsonl.archive-20260199-000000.jsonl");
+        foreach (var file in new[] { foreign, legacy, invalid }) File.WriteAllText(file, "untouched");
+        using var app = new MarketFactory(path, frozen: true);
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        for (var i = 0; i < 3; i++) Assert.True(await loop.Reset(default));
+        Assert.Equal(3, Directory.GetFiles(directory.Path, "market-a.jsonl.archive-*.jsonl").Length);
+        foreach (var file in new[] { foreign, legacy, invalid }) Assert.Equal("untouched", File.ReadAllText(file));
+    }
+
+    private sealed class TempMarketDirectory : IDisposable
+    {
+        internal string Path { get; } = Directory.CreateTempSubdirectory("hoga-market-").FullName;
+        public void Dispose()
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(Path, recursive: true);
+        }
+    }
+
     private sealed class TestHub : IHubContext<MarketHub>, IHubClients
     {
         public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
