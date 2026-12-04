@@ -1,6 +1,7 @@
 # 서버-화면 계약 (CONTRACT) v0.5
 
 변경 이력:
+- v0.7 (2026-12-04, 집 PC, dev/service) 시연 모드(배속 전환, 가상 참가자, 즉시 백업)와 운영 요약 API, 관리자 전용 (TASK-018, TASK-019). v0.6은 학교 PC TASK-015(멱등 키) 몫.
 - v0.5 통합 정정 (2026-11-26) 상태 해시에 `ledgerHash` 추가, 계좌 예시 및 주문 상태·관리자 인증 응답 명시.
 - v0.5.1 (2026-11-26, dev/service) 로그인 실패 응답 통일(`LockedOut` 제거), 로그인·탈퇴 시도 제한 429 (REVIEW-8).
 - v0.5 (2026-11-25, dev/service) 회원·세션·CSRF, 주문 로그인 필수와 소유권, 잔고 거부 사유, 계좌·내 주문·내 체결·랭킹 API, `accountUpdate` 메시지 (ADR 0005).
@@ -222,3 +223,33 @@
 ### SignalR (추가)
 - 로그인한 연결에는 본인 계좌가 바뀔 때(주문 접수·체결·취소·초기화) `accountUpdate`(계좌 객체)를 보낸다. 접속 직후에도 1회. 잔고 변동 없는 단일가 진입·종료에 이 알림을 보장하지 않으므로 `bookSnapshot.phase` 변경 시 내 주문을 다시 조회한다.
 - 관리자 API(`/api/admin/*`)는 `Admin` 역할 세션(+CSRF) 또는 기존 `X-Admin-Key`로 호출할 수 있다.
+
+## 4. 시연 모드·운영 (v0.7, 관리자 전용, TASK-018·019)
+모두 `Admin` 세션+CSRF 또는 `X-Admin-Key`. 시연 기능은 설정 `Market:DemoTools`(기본 false, 공개 서버 true, 임의 지정)가 꺼져 있으면 404.
+
+### 시연 모드 (TASK-018)
+| 메서드·경로 | 요청 | 응답 |
+|---|---|---|
+| `GET /api/admin/demo` | - | `{ "speed": 10, "allowedSpeeds": [1, 10, 30], "participants": { "enabled": true, "count": 8 } }` |
+| `POST /api/admin/demo/speed` | `{ "speed": 30 }` | 위 객체. 허용 목록 밖이면 400 `InvalidSpeed`. 논리 시각은 끊기지 않고 이어진다(배속만 바뀜). 재시작하면 설정값으로 돌아간다 |
+| `POST /api/admin/demo/participants` | `{ "enabled": true }` | 위 객체. 가상 참가자(시연 계정)가 일반 사용자와 같은 원장·잔고 검사로 매매한다 |
+| `POST /api/admin/backup` | - | `{ "ok": true, "completedAtUtc", "files": [{ "name", "bytes" }] }` 즉시 백업 묶음 생성 |
+- 시연 참가자는 랭킹·계좌 API에서 `"isDemo": true`로 표시하고 화면은 "(시연 참가자)" 배지를 붙인다. 랭킹 항목에 `isDemo` 필드 추가.
+- SignalR `demoState`(위 `GET /api/admin/demo` 객체): 배속·참가자 변경 시 모든 연결에 보낸다(일반 화면의 배속 배지도 갱신).
+
+### 운영 요약 (TASK-019)
+`GET /api/admin/ops` (관리자 요청 제한과 별도로 분당 120회, 임의 지정):
+```json
+{
+  "atUtc": "...", "uptimeSeconds": 3600, "speed": 10,
+  "market": { "seq": 12345, "stateHash": "…", "ledgerHash": "…", "round": "2026-11-27", "journalBytes": 123456, "restoredFromJournal": false },
+  "rates": { "ordersPerSec": 2.4, "tradesPerSec": 1.1, "rejectsPerSec": 0.1 },
+  "rejects": { "AboveUpperLimit": 3, "InsufficientCash": 1 },
+  "latencyMs": { "journal": { "p50": 0.4, "p95": 1.2, "p99": 2.0 }, "engine": { "p50": 0.02, "p95": 0.05, "p99": 0.1 } },
+  "queueLength": 0, "connections": 5, "members": 12, "demoParticipants": 8,
+  "memoryBytes": 85000000,
+  "backup": { "lastCompletedAtUtc": "...", "files": 7, "lastBytes": 524288 },
+  "history": [{ "atUtc": "...", "ordersPerSec": 2.1, "tradesPerSec": 1.0, "journalP99Ms": 1.8, "memoryBytes": 84000000, "connections": 5 }]
+}
+```
+- `history`는 최근 10분, 5초 간격(임의 지정) 최대 120개. 개인정보(이메일·닉네임·IP) 없음.
