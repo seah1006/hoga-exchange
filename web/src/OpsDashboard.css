@@ -1,0 +1,34 @@
+.ops-dashboard { display: grid; min-width: 0; gap: 14px; }
+.ops-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px; }
+.ops-heading h2 { margin-bottom: 3px; font-size: 1.65rem; }
+.ops-cards, .ops-charts, .ops-details { display: grid; gap: 12px; }
+.ops-cards { margin: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ops-cards dt, .ops-integrity dt { color: var(--muted); }
+.ops-cards dd { margin: 5px 0 0; font-size: clamp(1.22rem, 2.6vw, 1.95rem); font-weight: 800; overflow-wrap: anywhere; }
+.ops-charts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ops-details { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ops-dashboard h3 { margin: 0 0 9px; font-size: 1.12rem; }
+.ops-trend svg { display: block; width: 100%; height: auto; }
+.ops-legend, .ops-ticks, .ops-integrity { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.ops-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.ops-legend i { width: .65rem; height: .65rem; border-radius: 50%; }
+.ops-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .78rem; margin-top: 8px; }
+.ops-axis span:first-child::before { content: '상한 '; }
+.ops-axis span:last-child::before { content: '기준 '; }
+.ops-ticks { justify-content: space-between; font-size: .78rem; }
+.ops-details table th:first-child { text-align: left; }
+.ops-details table td { white-space: nowrap; }
+.ops-bars { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.ops-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; overflow-wrap: anywhere; }
+.ops-bars li div { grid-column: 1 / -1; border-radius: 6px; background: #263b58; }
+.ops-bars li i { display: block; height: 8px; border-radius: inherit; background: #ffac9a; }
+.ops-integrity { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.ops-integrity dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .ops-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .ops-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-charts, .ops-details { grid-template-columns: minmax(0, 1fr); }
+}

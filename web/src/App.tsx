@@ -5,6 +5,7 @@ import { CandleChart } from './CandleChart'
 import { OrderBook, TradeList, ViBanner } from './MarketPanels'
 import { Admin } from './DemoPanels'
 import { Experiments } from './Experiments'
+import { OpsDashboard } from './OpsDashboard'
 import { MemberOrders } from './MemberOrders'
 import { AuthDialog, Privacy, RankingPanel, authError, roundNotice } from './Members'
 import type { AuthMode } from './Members'
@@ -23,7 +24,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const nextTradeReceipt = useRef(0)
   const [resetCount, setResetCount] = useState(0)
   const [price, setPrice] = useState('')
-  const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'privacy'>('market')
+  const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'privacy' | 'ops'>('market')
   const [user, setUser] = useState<User | null>()
   const [sessionError, setSessionError] = useState('')
   const [sessionRetry, retrySession] = useState(0)
@@ -42,6 +43,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   function changed(next: User | null) {
     sessionVersion.current++
     if (profileMenu.current) profileMenu.current.open = false
+    if (!next?.isAdmin) setView((current) => current === 'ops' ? 'market' : current)
     setUser(next); setSessionError(''); setPrice('')
   }
   async function logout() {
@@ -88,7 +90,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   }, [source, server])
   return <main>
     <header><div><span className="eyebrow">시장 구조 실습 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가 거래소</h1></div>
-      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>실험 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>랭킹</button></nav>
+      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>실험 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>랭킹</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}</nav>
       <div className="row header-member">{server ? <span className="badge" role="status">{connectionLabels[connection]}</span> : <span className="badge">{speed}배속</span>}
       {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}</summary><div className="panel member-menu-items">
         <button onClick={() => { setView('market'); if (profileMenu.current) profileMenu.current.open = false; requestAnimationFrame(() => document.querySelector('[aria-label="내 계좌"]')?.scrollIntoView?.({ block: 'nearest' })) }}>내 계좌</button>
@@ -110,6 +112,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
     {view === 'ranking' && <RankingPanel key={user?.id ?? 'guest'} source={source} reset={resetCount} />}
     {view === 'privacy' && <Privacy mock={!server} />}
+    {view === 'ops' && server && user?.isAdmin && <OpsDashboard source={source} />}
     <footer><a href="#privacy" onClick={(event) => { event.preventDefault(); setView('privacy') }}>개인정보 안내</a> · 교육용 모의투자 · TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/">TradingView</a> · <a href={`${import.meta.env.BASE_URL}licenses/lightweight-charts.LICENSE.txt`}>Apache-2.0 라이선스</a></footer>
   </main>
 }
