@@ -49,6 +49,7 @@ builder.Services.AddSingleton(services => new ExperimentCache(
 builder.Services.AddSingleton<MarketLoop>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MarketLoop>());
 builder.AddMembers();
+builder.AddOpsDashboard();
 var app = builder.Build();
 if (await app.InitializeMembers(args)) return;
 app.CaptureMetricsPeer();
@@ -97,6 +98,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapOperations();
+app.MapOpsDashboard();
 
 app.Use(async (context, next) =>
 {
