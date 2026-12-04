@@ -46,7 +46,7 @@ internal sealed class OnlineSqliteSnapshot : ISqliteSnapshot
 }
 
 
-internal sealed class BackupService(IConfiguration config, IWebHostEnvironment environment, TimeProvider clock,
+internal sealed partial class BackupService(IConfiguration config, IWebHostEnvironment environment, TimeProvider clock,
     IServiceProvider services, ISqliteSnapshot snapshot, ILogger<BackupService> logger) : BackgroundService, IRoundBackupTrigger
 {
     private const string Stamp = "yyyyMMddHHmmssfffffff";

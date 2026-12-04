@@ -6,7 +6,7 @@ using Hoga.Engine;
 
 namespace Hoga.Server.Operations;
 
-internal sealed class MarketMetrics : IDisposable
+internal sealed partial class MarketMetrics : IDisposable
 {
     private static readonly double[] Bounds = [.0001, .0005, .001, .005, .01, .05, .1, .5, 1]; // 임의 지정 (초)
     private readonly Meter _meter = new("Hoga.Server.Operations");
@@ -45,7 +45,12 @@ internal sealed class MarketMetrics : IDisposable
         });
         _listener.SetMeasurementEventCallback<double>((_, elapsed, tags, _) =>
         {
-            lock (_gate) _latency[(string)tags[0].Value! == "journal" ? 0 : 1].Add(elapsed);
+            var stage = (string)tags[0].Value! == "journal" ? 0 : 1;
+            lock (_gate)
+            {
+                _latency[stage].Add(elapsed);
+                _recentLatency[stage].Add(elapsed * 1000);
+            }
         });
         _listener.Start();
     }
