@@ -103,3 +103,12 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
   - 시연 대본 docs/demo/DEMO_SCRIPT.md.
   - 웨이브 1과 겹치는 파일(MarketLoop.cs, LiveBots.cs, MarketHub.cs, web/src 일부)을 고쳤다. 웨이브 1 병합(12/10 이후) 때 충돌은 집 PC에서 푼다.
   - REVIEW-9(12/07): P0·HIGH 0건. 배포 전 수정 5건 병합(51a9b99): 시연 기능 기본 끔(서버 .env HOGA_DEMO_TOOLS=true로 켬), 시연 60분 뒤 자동 해제, 배속 전환 시 봇 백로그 제거, 재시작 시 꺼진 참가자 주문 취소, 이전 스크립트 중간 실패 재개. .NET 218·화면 87 통과. **dev/service는 main 병합·배포 준비 완료.**
+
+## 10. 서비스 버전 공개 배포 (2026-12-07 14:05 KST, 집 PC)
+- main `be6ba2d`(= dev/service 918e023 병합) → 이미지 `hoga-exchange:be6ba2d-20261207050406670`. DEPLOY.md "발표 버전 → 서비스 버전" 절차대로 진행(사용자 결정: 확인 없이 체크리스트대로).
+- 옛 저널 보관: `hoga_journal` 안 `.v1-archive-20261207-service/`(활성 1개 + 이전 2개, 약 215MB, 삭제 없음). 되돌리기는 같은 ID로 `restore`.
+- 서버 `~/hoga/.env`: `HOGA_DEMO_TOOLS=true`(발표용). **발표 뒤 false로 바꾸고 재기동**(DEPLOY.md "발표 후 시연 끄기").
+- 확인: 공개 /healthz 200, 컨테이너 healthy·OOM 없음, /metrics 외부 404, 시연 API 비로그인 401, HTTPS 가입·로그인·주문·정산(지정가 10,500원 → 10,120원 체결, 차액 해제), 운영 탭(접속 수 1, 회원 2, 백업 1), 시연 탭 열림, 골목장부 헬스 200, GitHub "Public uptime" 수동 실행 성공.
+- 메모리: 앱(anon) 약 46MiB, 나머지 약 135MiB는 파일 캐시(회수 가능). docker stats 표시는 80% 안팎이지만 OOM 위험 아님.
+- 계정: 관리자 `admin@hoga-exchange.example`(닉네임 운영자), 시연용 일반 `demo@hoga-exchange.example`(닉네임 시연용). 비밀번호는 집 PC `%USERPROFILE%\.hoga-deploy\accounts.env`(사용자 계정만 읽기). Aside Vault가 잠겨 있어 옮기지 못함 → 잠금 해제 후 Vault로 옮기고 파일 삭제.
+- **발견한 문제**: 골목장부 배포(`seoul-startup-sim/deploy/deploy_server.ps1`)가 서버 Caddyfile을 저장소 파일로 통째로 덮어써서 호가 사이트 블록이 사라졌다(12/05 무렵부터 약 35시간 호가 공개 주소 HTTPS 실패). 이번 배포에서 블록을 다시 넣었다(`/metrics` 차단 포함, 백업 `~/sss/Caddyfile.bak-*`). **골목장부를 다시 배포하면 또 사라진다** → 골목장부 저장소 Caddyfile에 호가 블록을 넣을지 사용자 결정 대기. 그 전까지는 골목장부 배포 뒤 `grep hoga ~/sss/Caddyfile` 확인.
