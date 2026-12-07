@@ -110,5 +110,5 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
 - 서버 `~/hoga/.env`: `HOGA_DEMO_TOOLS=true`(발표용). **발표 뒤 false로 바꾸고 재기동**(DEPLOY.md "발표 후 시연 끄기").
 - 확인: 공개 /healthz 200, 컨테이너 healthy·OOM 없음, /metrics 외부 404, 시연 API 비로그인 401, HTTPS 가입·로그인·주문·정산(지정가 10,500원 → 10,120원 체결, 차액 해제), 운영 탭(접속 수 1, 회원 2, 백업 1), 시연 탭 열림, 골목장부 헬스 200, GitHub "Public uptime" 수동 실행 성공.
 - 메모리: 앱(anon) 약 46MiB, 나머지 약 135MiB는 파일 캐시(회수 가능). docker stats 표시는 80% 안팎이지만 OOM 위험 아님.
-- 계정: 관리자 `admin@hoga-exchange.example`(닉네임 운영자), 시연용 일반 `demo@hoga-exchange.example`(닉네임 시연용). 비밀번호는 집 PC `%USERPROFILE%\.hoga-deploy\accounts.env`(사용자 계정만 읽기). Aside Vault가 잠겨 있어 옮기지 못함 → 잠금 해제 후 Vault로 옮기고 파일 삭제.
+- 계정: 관리자 `admin@hoga-exchange.example`(닉네임 운영자), 시연용 일반 `demo@hoga-exchange.example`(닉네임 시연용). 비밀번호는 Aside Vault 'Personal'의 "호가 거래소 관리자 계정 (공개 서버)", "호가 거래소 시연용 일반 계정 (공개 서버)"(12/07 옮김, 임시 파일 삭제). 관리자 키는 "호가 거래소 관리자 키 (공개 서버)".
 - **발견한 문제**: 골목장부 배포(`seoul-startup-sim/deploy/deploy_server.ps1`)가 서버 Caddyfile을 저장소 파일로 통째로 덮어써서 호가 사이트 블록이 사라졌다(12/05 무렵부터 약 35시간 호가 공개 주소 HTTPS 실패). 이번 배포에서 블록을 다시 넣었다(`/metrics` 차단 포함, 백업 `~/sss/Caddyfile.bak-*`). → 12/07 사용자 승인으로 골목장부 저장소 `deploy/Caddyfile`에 호가 블록을 넣었다(seoul-startup-sim main). 이제 골목장부를 배포해도 유지된다. 그래도 골목장부 배포 뒤 `grep hoga ~/sss/Caddyfile`로 한 번 확인한다.
