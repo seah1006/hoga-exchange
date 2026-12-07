@@ -102,3 +102,4 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
   - 시연 단계 6이 거래 중 "비교 불가"로 나오던 문제 수정(계약 v0.7.1, 강제 종료 응답에 같은 순번 전후 해시). 브라우저 확인: 30배속·참가자 8명에서 순번 41475 해시 일치.
   - 시연 대본 docs/demo/DEMO_SCRIPT.md.
   - 웨이브 1과 겹치는 파일(MarketLoop.cs, LiveBots.cs, MarketHub.cs, web/src 일부)을 고쳤다. 웨이브 1 병합(12/10 이후) 때 충돌은 집 PC에서 푼다.
+  - REVIEW-9(12/07): P0·HIGH 0건. 배포 전 수정 5건 병합(51a9b99): 시연 기능 기본 끔(서버 .env HOGA_DEMO_TOOLS=true로 켬), 시연 60분 뒤 자동 해제, 배속 전환 시 봇 백로그 제거, 재시작 시 꺼진 참가자 주문 취소, 이전 스크립트 중간 실패 재개. .NET 218·화면 87 통과. **dev/service는 main 병합·배포 준비 완료.**
