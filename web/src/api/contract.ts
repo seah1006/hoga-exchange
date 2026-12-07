@@ -24,7 +24,7 @@ export interface Candle { symbol: 'HOGA'; startMs: number; open: number; high: n
 interface ViEventFields { kind: ViKind; referencePrice: number; triggerPrice: number; atMs: number; ruleId: string }
 export type ViEvent = ViEventFields & ({ type: 'Triggered' } | { type: 'Released'; auctionPrice: number })
 export interface MarketReset { symbol: 'HOGA'; atUtc: string; reason: 'Daily' | 'Admin' }
-export interface DemoState { speed: number; allowedSpeeds: number[]; participants: { enabled: boolean; count: number } }
+export interface DemoState { speed: number; allowedSpeeds: number[]; participants: { enabled: boolean; count: number }; autoRevertAtUtc: string | null }
 export interface DemoBackup { ok: true; completedAtUtc: string; files: { name: string; bytes: number }[] }
 export interface Messages { demoState: DemoState; accountUpdate: Account; marketReset: MarketReset; bookSnapshot: BookSnapshot; trade: Trade; candle: Candle; viEvent: ViEvent }
 export type MarketMessage = { [K in keyof Messages]: { type: K; data: Messages[K] } }[keyof Messages]

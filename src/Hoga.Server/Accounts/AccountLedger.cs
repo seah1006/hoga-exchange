@@ -36,7 +36,9 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
             : order.Quantity > balance.Shares ? "InsufficientShares" : null;
     }
 
-    public IEnumerable<string> OpenOrders(string id) => _open.Values.Where(o => o.Source.AccountId == id)
+    public IEnumerable<string> OpenOrders(string id) => OpenOrdersWhere(owner => owner == id);
+
+    internal IEnumerable<string> OpenOrdersWhere(Func<string, bool> ownerMatches) => _open.Values.Where(o => ownerMatches(o.Source.AccountId))
         .OrderBy(o => o.Source.Sequence).Select(o => o.Source.OrderId);
 
     public HashSet<string> Apply(OrderCommand command, IReadOnlyList<EngineEvent> events)

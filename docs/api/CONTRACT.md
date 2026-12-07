@@ -1,6 +1,7 @@
-# 서버-화면 계약 (CONTRACT) v0.5
+# 서버-화면 계약 (CONTRACT) v0.7.2
 
 변경 이력:
+- v0.7.2 (2026-12-07) `GET /api/admin/demo` 및 같은 시연 상태 응답·방송에 `autoRevertAtUtc`(UTC ISO 8601 또는 `null`) 추가. 1배속이 아닌 상태 또는 참가자 활성 상태를 관리자 배속·참가자 설정 이후 실제 경과 시간(`Market:DemoAutoRevertMinutes`, 기본 60분, 임의 지정)으로 제한한다.
 - v0.7.1 (2026-12-07, 집 PC) `POST /api/admin/crash` 응답에 처리 루프 안 같은 순번에서 잰 복구 전후 해시 추가: `{ "ok": true, "seq": 445, "before": { "seq", "stateHash", "ledgerHash" }, "after": { ... } }`. 기존 `ok`는 그대로(추가만).
 - v0.7 (2026-12-04, 집 PC, dev/service) 시연 모드(배속 전환, 가상 참가자, 즉시 백업)와 운영 요약 API, 관리자 전용 (TASK-018, TASK-019). v0.6은 학교 PC TASK-015(멱등 키) 몫.
 - v0.5 통합 정정 (2026-11-26) 상태 해시에 `ledgerHash` 추가, 계좌 예시 및 주문 상태·관리자 인증 응답 명시.
@@ -226,17 +227,17 @@
 - 관리자 API(`/api/admin/*`)는 `Admin` 역할 세션(+CSRF) 또는 기존 `X-Admin-Key`로 호출할 수 있다.
 
 ## 4. 시연 모드·운영 (v0.7, 관리자 전용, TASK-018·019)
-모두 `Admin` 세션+CSRF 또는 `X-Admin-Key`. 시연 기능은 설정 `Market:DemoTools`(기본 false, 공개 서버 true, 임의 지정)가 꺼져 있으면 404.
+모두 `Admin` 세션+CSRF 또는 `X-Admin-Key`. 시연 기능은 설정 `Market:DemoTools`(기본 false, 발표 시에만 활성화)가 꺼져 있으면 404.
 
 ### 시연 모드 (TASK-018)
 | 메서드·경로 | 요청 | 응답 |
 |---|---|---|
-| `GET /api/admin/demo` | - | `{ "speed": 10, "allowedSpeeds": [1, 10, 30], "participants": { "enabled": true, "count": 8 } }` |
+| `GET /api/admin/demo` | - | `{ "speed": 10, "allowedSpeeds": [1, 10, 30], "participants": { "enabled": true, "count": 8 }, "autoRevertAtUtc": "2026-12-07T04:05:00Z" }` |
 | `POST /api/admin/demo/speed` | `{ "speed": 30 }` | 위 객체. 허용 목록 밖이면 400 `InvalidSpeed`. 논리 시각은 끊기지 않고 이어진다(배속만 바뀜). 재시작하면 설정값으로 돌아간다 |
 | `POST /api/admin/demo/participants` | `{ "enabled": true }` | 위 객체. 가상 참가자(시연 계정)가 일반 사용자와 같은 원장·잔고 검사로 매매한다 |
 | `POST /api/admin/backup` | - | `{ "ok": true, "completedAtUtc", "files": [{ "name", "bytes" }] }` 즉시 백업 묶음 생성 |
 - 시연 참가자는 랭킹·계좌 API에서 `"isDemo": true`로 표시하고 화면은 "(시연 참가자)" 배지를 붙인다. 랭킹 항목에 `isDemo` 필드 추가.
-- SignalR `demoState`(위 `GET /api/admin/demo` 객체): 배속·참가자 변경 시 모든 연결에 보낸다(일반 화면의 배속 배지도 갱신).
+- SignalR `demoState`(위 `GET /api/admin/demo` 객체): 배속·참가자 설정 또는 자동 해제 시 모든 연결에 보낸다(일반 화면의 배속 배지도 갱신).
 
 ### 운영 요약 (TASK-019)
 `GET /api/admin/ops` (관리자 요청 제한과 별도로 분당 120회, 임의 지정):

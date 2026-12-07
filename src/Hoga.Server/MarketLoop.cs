@@ -24,6 +24,7 @@ internal sealed class MarketOptions
     public long BasePrice { get; set; } = 10_000;
     public int Speed { get; set; } = 1;
     public bool DemoTools { get; set; }
+    public int DemoAutoRevertMinutes { get; set; } = 60; // 임의 지정: 실제 경과 시간
     public int DemoParticipantCount { get; set; } = 8; // 임의 지정
     public long DemoSeed { get; set; } = 618; // 임의 지정
     public int RequestTimeoutMs { get; set; } = 5000;
@@ -42,13 +43,14 @@ internal sealed partial class MarketLoop(
     IHubContext<MarketHub> hub, ILogger<MarketLoop> logger, IServiceScopeFactory scopes, MarketMetrics metrics,
     IRoundBackupTrigger backup) : BackgroundService
 {
+    private const int MaxBotTicksPerBatch = 30; // 임의 지정: 30배속의 정상 100ms 주기까지 처리
     private static readonly TimeSpan Cadence = TimeSpan.FromMilliseconds(100);
     private readonly Channel<IRequest> _requests = Channel.CreateBounded<IRequest>(new BoundedChannelOptions(1024)
     {
         SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false
     });
 
-    // Only ExecuteAsync and work run by it access the engine, journal, and projections.
+    // After startup replay and cleanup, only ExecuteAsync and its queue access market state.
     private MatchingEngine _engine = null!;
     private MarketProjection _projection = null!;
     private JournalWriter? _writer;
@@ -207,7 +209,7 @@ internal sealed partial class MarketLoop(
         }
     }
 
-    public override Task StartAsync(CancellationToken cancellationToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -222,13 +224,15 @@ internal sealed partial class MarketLoop(
             }
             else StartEmpty(time.GetUtcNow());
             RestartClock();
+            await CancelParticipantOrders();
+            UpdateDemoDeadline(DemoState);
             if (MarketOptions.TryParseResetTime(configuration.Value.DailyResetLocalTime, out var localTime))
             {
                 _seoul = TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul");
                 _resetTime = localTime;
                 ScheduleDailyReset(time.GetUtcNow());
             }
-            return base.StartAsync(cancellationToken);
+            await base.StartAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -301,9 +305,12 @@ internal sealed partial class MarketLoop(
     {
         _timeAtStart = _projection.LogicalTimeMs;
         _timeOrigin = time.GetTimestamp();
-        _nextBotTick = (_timeAtStart / LiveBots.TickMs + 1) * LiveBots.TickMs;
+        AlignBotTick(_timeAtStart);
         ResetParticipantSchedule(_timeAtStart);
     }
+
+    private void AlignBotTick(long logicalTime) =>
+        _nextBotTick = (logicalTime / LiveBots.TickMs + 1) * LiveBots.TickMs;
 
     private void ScheduleDailyReset(DateTimeOffset now)
     {
@@ -396,6 +403,7 @@ internal sealed partial class MarketLoop(
 
     private async Task OnTick()
     {
+        await AutoRevertDemoIfDue();
         if (_nextDailyReset is { } due && time.GetUtcNow() is var now && now >= due)
         {
             if (await ResetMarket("Daily", now))
@@ -430,8 +438,10 @@ internal sealed partial class MarketLoop(
     private async Task RunBotTicks()
     {
         var now = LogicalNow();
-        // At most one bounded batch is queued; yield to REST after each batch.
-        for (var i = 0; i < 20 && _nextBotTick <= now && !_stopping.IsCancellationRequested; i++)
+        // Skip stale ticks rather than draining them over subsequent batches.
+        var oldest = (now / LiveBots.TickMs - MaxBotTicksPerBatch + 1) * LiveBots.TickMs;
+        _nextBotTick = Math.Max(_nextBotTick, oldest);
+        for (var i = 0; i < MaxBotTicksPerBatch && _nextBotTick <= now && !_stopping.IsCancellationRequested; i++)
         {
             var tick = _nextBotTick;
             _nextBotTick += LiveBots.TickMs;

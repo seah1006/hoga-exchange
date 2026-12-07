@@ -30,7 +30,8 @@ internal sealed class OpsSampler(MarketLoop market, MarketMetrics metrics, Backu
 
     internal async Task<OpsSummary?> Latest(CancellationToken stop)
     {
-        await _first.Task.WaitAsync(stop);
+        try { await _first.Task.WaitAsync(Interval, clock, stop); }
+        catch (TimeoutException) { return null; }
         return Volatile.Read(ref _latest);
     }
 
@@ -61,7 +62,7 @@ internal sealed class OpsSampler(MarketLoop market, MarketMetrics metrics, Backu
             current.MemoryBytes, current.Connections)));
         var marketState = await market.ReadOpsMarket(stop);
         using var scope = scopes.CreateScope();
-        var members = await scope.ServiceProvider.GetRequiredService<MarketDb>().Users.CountAsync(stop);
+        var members = await scope.ServiceProvider.GetRequiredService<MarketDb>().Users.CountAsync(u => !u.IsDemo, stop);
         var (speed, participants) = demo.Read();
         return new(now, (long)clock.GetElapsedTime(_started, stamp).TotalSeconds, speed, marketState, rates, current.Rejects,
             current.Latency, current.QueueLength, current.Connections, members, participants, current.MemoryBytes,
