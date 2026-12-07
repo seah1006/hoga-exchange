@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Hoga.Server.Tests;
 
-public sealed class MarketTests
+public sealed partial class MarketTests
 {
     [Theory]
     [InlineData(13_050, "AboveUpperLimit", "R-LIMIT-04")]
@@ -26,7 +26,7 @@ public sealed class MarketTests
     public async Task RejectsOrdersWithContractReason(long price, string reason, string rule)
     {
         using var app = new MarketFactory();
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         var body = await Place(client, "Buy", price, 100);
         Assert.Equal(JsonValueKind.Null, body.GetProperty("orderId").ValueKind);
         Assert.False(body.GetProperty("accepted").GetBoolean());
@@ -42,7 +42,7 @@ public sealed class MarketTests
     public async Task ReportsBadRequestForMalformedOrder(string json)
     {
         using var app = new MarketFactory();
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
         using var response = await client.PostAsync("/api/orders", content);
         await AssertError(response, HttpStatusCode.BadRequest, "BadRequest");
@@ -51,8 +51,8 @@ public sealed class MarketTests
     [Fact]
     public async Task RejectsOversizedQuantityBeforeJournalAndKeepsServing()
     {
-        using var app = new MarketFactory();
-        using var client = app.CreateClient();
+        using var app = new MarketFactory(initialCash: 20_000_000_000);
+        using var client = await TradingClient(app);
         var before = await Get(client, "/api/state/hash");
         const string huge = "{\"side\":\"Buy\",\"price\":10000,\"quantity\":4611686018427387913}";
         for (var i = 0; i < 2; i++)
@@ -80,7 +80,7 @@ public sealed class MarketTests
             JsonElement before;
             string firstId;
             using (var app = new MarketFactory(path))
-            using (var client = app.CreateClient())
+            using (var client = await TradingClient(app))
             {
                 var first = await Place(client, "Buy", 10_000, 100);
                 Assert.True(first.GetProperty("accepted").GetBoolean());
@@ -105,7 +105,7 @@ public sealed class MarketTests
                 Assert.Equal(explanation.GetRawText(), (await Get(client, $"/api/orders/{id}/explanation")).GetRawText());
             }
             using var restart = new MarketFactory(path);
-            using var nextClient = restart.CreateClient();
+            using var nextClient = await TradingClient(restart);
             AssertHash(before, await Get(nextClient, "/api/state/hash"));
             var next = await Place(nextClient, "Buy", 9_990, 3);
             var nextId = next.GetProperty("orderId").GetString();
@@ -125,9 +125,9 @@ public sealed class MarketTests
     public async Task ReturnsMissingResourcesAndRequiresAdminKey()
     {
         using var app = new MarketFactory();
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         using var crash = await client.PostAsync("/api/admin/crash", null);
-        await AssertError(crash, HttpStatusCode.Unauthorized, "Unauthorized");
+        await AssertError(crash, HttpStatusCode.Forbidden, "Unauthorized");
         using var missing = await client.GetAsync("/api/orders/o-404/explanation");
         await AssertError(missing, HttpStatusCode.NotFound, "NotFound");
         using var cancel = await client.DeleteAsync("/api/orders/o-404");
@@ -140,7 +140,7 @@ public sealed class MarketTests
     public async Task WaitsForAuctionThenBroadcastsTradeCandleAndRelease()
     {
         using var app = new MarketFactory(speed: 10);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         var snapshots = Channel.CreateUnbounded<JsonElement>();
         var vi = Channel.CreateUnbounded<JsonElement>();
         var trades = Channel.CreateUnbounded<JsonElement>();
@@ -238,7 +238,7 @@ public sealed class MarketTests
         });
         using var factory = new MarketFactory();
         using var app = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton(cache)));
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         var experiment = Get(client, "/api/experiments/demo");
         try
         {
@@ -344,7 +344,7 @@ public sealed class MarketTests
     public async Task ReadExceptionFailsOnlyThatRequest()
     {
         using var app = new MarketFactory();
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         var loop = app.Services.GetRequiredService<MarketLoop>();
         var failure = await Assert.ThrowsAsync<MarketUnavailableException>(() =>
             loop.Read<int>(() => throw new InvalidOperationException("test read failure"), CancellationToken.None));
@@ -383,17 +383,14 @@ public sealed class MarketTests
                 for (var i = 2; i <= MarketProjection.TerminalCapacity + 3; ++i)
                     writer.Append(new PlaceLimitOrder($"o-{i}", Side.Buy, 10_000, 0, "rest", i, 0));
             }
-            using var app = new MarketFactory(path);
+            using var app = new MarketFactory(path, allowMissingRound: true);
             using var client = app.CreateClient();
-            using var expired = await client.GetAsync("/api/orders/o-2/explanation");
-            Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
-            Assert.Equal("기록 보관 기간이 지났습니다", (await expired.Content.ReadFromJsonAsync<JsonElement>())
-                .GetProperty("message").GetString());
-            using var missing = await client.GetAsync("/api/orders/o-1/explanation");
-            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-            Assert.Equal("주문을 찾을 수 없습니다.", (await missing.Content.ReadFromJsonAsync<JsonElement>())
-                .GetProperty("message").GetString());
-            var recent = await Get(client, $"/api/orders/o-{MarketProjection.TerminalCapacity + 3}/explanation");
+            var market = app.Services.GetRequiredService<MarketLoop>();
+            Assert.True((await market.ExplainOrder("rest", "o-2", default)).Expired);
+            Assert.False((await market.ExplainOrder("other", "o-2", default)).Expired);
+            Assert.False((await market.ExplainOrder("rest", "o-1", default)).Expired);
+            var recent = JsonSerializer.SerializeToElement((await market.ExplainOrder("rest",
+                $"o-{MarketProjection.TerminalCapacity + 3}", default)).Result);
             Assert.Equal("Rejected", recent.GetProperty("status").GetString());
         }
         finally { File.Delete(path); }
@@ -427,7 +424,7 @@ public sealed class MarketTests
     public async Task HistoryIsSentOnlyToNewClientInCandleTradeSnapshotOrder()
     {
         using var app = new MarketFactory(frozen: true, ordersPerSecond: 200);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         await using var oldHub = app.Connect();
         var old = Observe(oldHub);
         await oldHub.StartAsync();
@@ -480,10 +477,18 @@ public sealed class MarketTests
         await Get(client, "/api/state/hash");
         app.Clock.AddMilliseconds(1_000);
         await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>()
-            .Any(o => o.AccountId == "MarketMaker"));
+            .Any(o => o.AccountId == "bot:MarketMaker"));
         var before = await Get(client, "/api/state/hash");
         using var crash = await Admin(client, app.Key, "crash");
-        Assert.True((await Json(crash)).GetProperty("ok").GetBoolean());
+        var crashBody = await Json(crash);
+        Assert.True(crashBody.GetProperty("ok").GetBoolean());
+        // v0.7.1: the response carries hashes measured inside the loop at one sequence, so live trading cannot make them incomparable.
+        var crashBefore = crashBody.GetProperty("before");
+        var crashAfter = crashBody.GetProperty("after");
+        Assert.Equal(crashBody.GetProperty("seq").GetInt64(), crashBefore.GetProperty("seq").GetInt64());
+        Assert.Equal(crashBefore.GetProperty("seq").GetInt64(), crashAfter.GetProperty("seq").GetInt64());
+        Assert.Equal(crashBefore.GetProperty("stateHash").GetString(), crashAfter.GetProperty("stateHash").GetString());
+        Assert.Equal(crashBefore.GetProperty("ledgerHash").GetString(), crashAfter.GetProperty("ledgerHash").GetString());
         AssertHash(before, await Get(client, "/api/state/hash"));
         app.Clock.AddMilliseconds(1000);
         await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.Any(c =>
@@ -517,7 +522,7 @@ public sealed class MarketTests
     public async Task AdminResetArchivesAndPublishesEmptyMarketInOrder()
     {
         using var app = new MarketFactory(frozen: true, isolateJournal: true);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         await using var hub = app.Connect();
         var events = Channel.CreateUnbounded<(string Name, JsonElement Body)>();
         hub.On<JsonElement>("marketReset", body => events.Writer.TryWrite(("marketReset", body)));
@@ -529,7 +534,7 @@ public sealed class MarketTests
         var previousId = order.GetProperty("orderId").GetString()!;
         Assert.Equal(1, (await Get(client, "/healthz")).GetProperty("seq").GetInt64());
         using var unauthorized = await client.PostAsync("/api/admin/reset", null);
-        await AssertError(unauthorized, HttpStatusCode.Unauthorized, "Unauthorized");
+        await AssertError(unauthorized, HttpStatusCode.Forbidden, "Unauthorized");
         Assert.Equal("bookSnapshot", (await events.Reader.ReadAsync(timeout.Token)).Name);
         using var reset = await Admin(client, app.Key, "reset");
         Assert.True((await Json(reset)).GetProperty("ok").GetBoolean());
@@ -563,7 +568,7 @@ public sealed class MarketTests
     public async Task FailedJournalMoveCancelsResetAndPreservesWritableMarket()
     {
         using var app = new MarketFactory(frozen: true, isolateJournal: true);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         var id = (await Place(client, "Buy", 10_000, 2)).GetProperty("orderId").GetString()!;
         var before = await Get(client, "/api/state/hash");
         // Directory collision: File.Exists is false, but File.Move cannot create a file here.
@@ -584,7 +589,7 @@ public sealed class MarketTests
     public async Task DailyResetUsesSeoulWallClockAndRunsOnlyOnce()
     {
         using var app = new MarketFactory(frozen: true, isolateJournal: true, dailyReset: "05:00");
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         await using var hub = app.Connect();
         var resets = Channel.CreateUnbounded<JsonElement>();
         hub.On<JsonElement>("marketReset", body => resets.Writer.TryWrite(body));
@@ -593,11 +598,28 @@ public sealed class MarketTests
         app.Clock.AddMilliseconds(999); // 04:59:59.999 Asia/Seoul
         Assert.Equal(1, (await Get(client, "/healthz")).GetProperty("seq").GetInt64());
         Assert.Empty(app.Archives());
+        await WaitUntil(() => Directory.Exists(app.BackupDirectory) && Directory.GetFiles(app.BackupDirectory, "*.zip").Length > 0);
+        var backup = Assert.Single(Directory.GetFiles(app.BackupDirectory, "*.zip"));
+        await WaitUntil(() => File.Exists(backup)); // discard the startup snapshot, not the daily one
+        File.Delete(backup);
         app.Clock.AddMilliseconds(1);
         var reset = await Read(resets);
         Assert.Equal("Daily", reset.GetProperty("reason").GetString());
         Assert.Equal(new DateTimeOffset(2026, 11, 25, 20, 0, 0, TimeSpan.Zero), reset.GetProperty("atUtc").GetDateTimeOffset());
         Assert.Equal("market-20261126-050000.jsonl", Path.GetFileName(Assert.Single(app.Archives())));
+        await WaitUntil(() => Directory.GetFiles(app.BackupDirectory, "*.zip").Length > 0);
+        var database = Path.Combine(app.BackupDirectory, "restore.db");
+        using (var bundle = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(app.BackupDirectory, "*.zip"))))
+        using (var entry = bundle.GetEntry("hoga.db")!.Open())
+        using (var file = File.Create(database)) entry.CopyTo(file);
+        using (var restored = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            { DataSource = database, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        {
+            restored.Open();
+            using var query = restored.CreateCommand();
+            query.CommandText = "SELECT COUNT(*) FROM RoundEntry WHERE Rank = 1;";
+            Assert.Equal(1L, query.ExecuteScalar());
+        }
         app.Clock.AddMilliseconds(60_000);
         Assert.Equal(0, (await Get(client, "/healthz")).GetProperty("seq").GetInt64());
         Assert.False(resets.Reader.TryRead(out _));
@@ -625,11 +647,267 @@ public sealed class MarketTests
     public async Task NonCancellationBroadcastFailureDoesNotStopMarket()
     {
         using var app = new MarketFactory(frozen: true, throwBroadcast: true);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         await Place(client, "Buy", 10_000, 1);
         await Place(client, "Sell", 10_000, 1);
         Assert.Equal(2, (await Get(client, "/healthz")).GetProperty("seq").GetInt64());
         Assert.Equal(2, JournalReader.Read(app.JournalPath).Commands.Count());
+    }
+
+    [Fact]
+    public async Task DemoSpeedPreservesLogicalTimeReleasesViSoonerAndReplaysBothHashes()
+    {
+        using var app = new MarketFactory(frozen: true, demoTools: true);
+        using var client = await TradingClient(app);
+        await using var hub = app.Connect();
+        var vi = Channel.CreateUnbounded<JsonElement>();
+        var demo = Channel.CreateUnbounded<JsonElement>();
+        using var viSub = hub.On<JsonElement>("viEvent", m => vi.Writer.TryWrite(m));
+        using var demoSub = hub.On<JsonElement>("demoState", m => demo.Writer.TryWrite(m));
+        await hub.StartAsync();
+        Assert.Equal(1, (await Read(demo)).GetProperty("speed").GetInt32());
+        await Place(client, "Sell", 10_600, 10);
+        await Place(client, "Buy", 10_600, 15);
+        Assert.Equal("Triggered", (await Read(vi)).GetProperty("type").GetString());
+        app.Clock.AddMilliseconds(1_000);
+        using var speed = await DemoPost(client, app.Key, "demo/speed", new { speed = 30 });
+        Assert.Equal(30, (await Json(speed)).GetProperty("speed").GetInt32());
+        Assert.Equal(30, (await Read(demo)).GetProperty("speed").GetInt32());
+        await Place(client, "Buy", 10_000, 1);
+        var firstAfter = JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>().Last();
+        Assert.Equal(1_000, firstAfter.LogicalTimeMs);
+        app.Clock.AddMilliseconds(5_000); // <2 min real, >150s logical at 30x
+        Assert.Equal("Released", (await Read(vi)).GetProperty("type").GetString());
+        var before = await Get(client, "/api/state/hash");
+        using var crash = await Admin(client, app.Key, "crash");
+        Assert.Equal(HttpStatusCode.OK, crash.StatusCode);
+        AssertHash(before, await Get(client, "/api/state/hash"));
+    }
+
+    [Fact]
+    public async Task DemoMembersTradeThroughLedgerAcrossResetAndRestart()
+    {
+        using var storage = new MarketFactory();
+        using var app = new MarketFactory(existingPath: storage.JournalPath, frozen: true, demoTools: true);
+        using var client = app.CreateClient();
+        using var speed = await DemoPost(client, app.Key, "demo/speed", new { speed = 30 });
+        Assert.Equal(HttpStatusCode.OK, speed.StatusCode);
+        using var on = await DemoPost(client, app.Key, "demo/participants", new { enabled = true });
+        Assert.Equal(8, (await Json(on)).GetProperty("participants").GetProperty("count").GetInt32());
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>().Count() >= 8);
+        await loop.Health(default);
+        Assert.Contains((await Get(client, "/api/ranking")).GetProperty("entries").EnumerateArray(), e => e.GetProperty("isDemo").GetBoolean());
+        var first = JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>().First();
+        var account = await loop.Account(first.AccountId, default);
+        Assert.True(account.IsDemo);
+        Assert.NotEqual(1_000, account.Shares);
+        Assert.NotEmpty(await loop.MemberTrades(first.AccountId, default));
+        using var reset = await Admin(client, app.Key, "reset");
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        app.Clock.AddMilliseconds(100);
+        await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>().Count() >= 8);
+        var before = await Get(client, "/api/state/hash");
+        await app.DisposeAsync();
+        using var restarted = new MarketFactory(existingPath: app.JournalPath, frozen: true, demoTools: true);
+        using var next = restarted.CreateClient();
+        AssertHash(before, await Get(next, "/api/state/hash"));
+        Assert.Equal(1, restarted.Services.GetRequiredService<MarketLoop>().DemoState.Speed);
+    }
+
+    [Fact]
+    public async Task DemoAutoRevertsOnRealTimeAfterLastAdminControlAndReleasesHolds()
+    {
+        using var app = new MarketFactory(frozen: true, demoTools: true, demoAutoRevertMinutes: 1);
+        using var client = await TradingClient(app);
+        client.DefaultRequestHeaders.Add("X-Admin-Key", app.Key);
+        await using var hub = app.Connect();
+        var demo = Channel.CreateUnbounded<JsonElement>();
+        using var subscription = hub.On<JsonElement>("demoState", m => demo.Writer.TryWrite(m));
+        await hub.StartAsync();
+        Assert.Equal(JsonValueKind.Null, (await Read(demo)).GetProperty("autoRevertAtUtc").ValueKind);
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        Assert.Equal(app.Clock.GetUtcNow().AddMinutes(1), (await loop.SetSpeed(30, default)).AutoRevertAtUtc);
+        await Read(demo);
+        await loop.SetParticipants(true, default);
+        await Read(demo);
+        app.Clock.AddMilliseconds(30_000);
+        // Repeating the same setting restarts the timer without recreating participants.
+        Assert.Equal(app.Clock.GetUtcNow().AddMinutes(1), (await loop.SetParticipants(true, default)).AutoRevertAtUtc);
+        await Read(demo);
+        var owner = "u-demo-01";
+        await loop.Place(owner, Side.Buy, 9_000, 2, default);
+        Assert.True((await loop.Account(owner, default)).CashOnHold >= 18_000);
+        app.Clock.AddMilliseconds(30_000);
+        var state = await Get(client, "/api/admin/demo");
+        Assert.Equal(30, state.GetProperty("speed").GetInt32());
+        Assert.Equal(app.Clock.GetUtcNow().AddSeconds(30), state.GetProperty("autoRevertAtUtc").GetDateTimeOffset());
+        app.Clock.AddMilliseconds(30_000);
+        state = await Read(demo);
+        Assert.Equal(1, state.GetProperty("speed").GetInt32());
+        Assert.False(state.GetProperty("participants").GetProperty("enabled").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, state.GetProperty("autoRevertAtUtc").ValueKind);
+        Assert.Equal(0, (await loop.Account(owner, default)).CashOnHold);
+        Assert.All(await loop.MemberOrders(owner, default), o => Assert.True(o.Status is "Filled" or "Cancelled"));
+    }
+
+    [Fact]
+    public async Task ReturningFrom30xSkipsBotBacklogAndReplaysBothHashes()
+    {
+        using var app = new MarketFactory(frozen: true, demoTools: true, bots: true);
+        using var client = await TradingClient(app);
+        var loop = app.Services.GetRequiredService<MarketLoop>();
+        await loop.SetSpeed(30, default);
+        app.Clock.AddMilliseconds(20_000); // 600s logical backlog in one timer interval
+        await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>()
+            .Any(o => o.LogicalTimeMs >= 597_000 && o.AccountId.StartsWith("bot:", StringComparison.Ordinal)));
+        // Hold the queue while time jumps again, then put the admin request ahead of the bot batch.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var held = loop.Read(() => { entered.SetResult(); return release.Wait(TimeSpan.FromSeconds(4)); }, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        app.Clock.AddMilliseconds(20_000);
+        var downgrade = loop.SetSpeed(1, default);
+        release.Set();
+        Assert.True(await held);
+        await downgrade;
+        var seq = await loop.Health(default);
+        Assert.DoesNotContain(JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>(),
+            o => o.LogicalTimeMs > 600_000);
+        // With a frozen clock no bot tick is due after switching back.
+        await Task.Delay(350);
+        Assert.Equal(seq, await loop.Health(default));
+        app.Clock.AddMilliseconds(500);
+        await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.OfType<PlaceLimitOrder>().Any(o => o.LogicalTimeMs > 1_200_000));
+        var before = await Get(client, "/api/state/hash");
+        Assert.InRange(before.GetProperty("seq").GetInt64() - seq, 1, 30);
+        using var crash = await Admin(client, app.Key, "crash");
+        Assert.Equal(HttpStatusCode.OK, crash.StatusCode);
+        AssertHash(before, await Get(client, "/api/state/hash"));
+    }
+
+    [Fact]
+    public async Task RestartCancelsDormantDemoOrdersAndReplaysCancellationDeterministically()
+    {
+        using var storage = new MarketFactory();
+        var owner = "u-demo-01";
+        string[] open;
+        using (var app = new MarketFactory(existingPath: storage.JournalPath, demoTools: true, frozen: true))
+        using (var client = app.CreateClient())
+        {
+            var loop = app.Services.GetRequiredService<MarketLoop>();
+            await loop.SetParticipants(true, default);
+            await loop.Place(owner, Side.Buy, 9_000, 2, default);
+            await loop.Place(owner, Side.Sell, 11_000, 3, default);
+            await loop.Place("u-normal", Side.Buy, 8_500, 1, default);
+            open = (await loop.MemberOrders(owner, default)).Where(o => o.Status == "Resting").Select(o => o.OrderId).ToArray();
+            Assert.Equal(2, open.Length);
+            var account = await loop.Account(owner, default);
+            Assert.Equal(18_000, account.CashOnHold);
+            Assert.Equal(3, account.SharesOnHold);
+        }
+        JsonElement after;
+        using (var restarted = new MarketFactory(existingPath: storage.JournalPath, frozen: true))
+        using (var client = restarted.CreateClient())
+        {
+            var loop = restarted.Services.GetRequiredService<MarketLoop>();
+            Assert.False(loop.DemoState.Participants.Enabled);
+            var orders = await loop.MemberOrders(owner, default);
+            Assert.All(open, id => Assert.Contains(orders, o => o.OrderId == id && o.Status == "Cancelled"));
+            Assert.DoesNotContain(orders, o => o.Status is "Resting" or "PartiallyFilled" or "WaitingAuction");
+            var account = await loop.Account(owner, default);
+            Assert.Equal(0, account.CashOnHold);
+            Assert.Equal(0, account.SharesOnHold);
+            Assert.Equal(8_500, (await loop.Account("u-normal", default)).CashOnHold);
+            var cancels = JournalReader.Read(storage.JournalPath).Commands.OfType<CancelOrder>().Select(o => o.OrderId).ToArray();
+            Assert.All(open, id => Assert.Contains(id, cancels));
+            after = await Get(client, "/api/state/hash");
+        }
+        using var replay = new MarketFactory(existingPath: storage.JournalPath, frozen: true);
+        using var replayClient = replay.CreateClient();
+        AssertHash(after, await Get(replayClient, "/api/state/hash"));
+    }
+
+    [Fact]
+    public async Task DemoAccountCannotLogInEvenWithValidEmailAndPassword()
+    {
+        using var app = new MarketFactory(frozen: true, demoTools: true);
+        using var client = app.CreateClient();
+        await app.Services.GetRequiredService<MarketLoop>().SetParticipants(true, default);
+        const string email = "demo-test@example.invalid";
+        using (var scope = app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
+            var account = db.Users.Single(u => u.Id == "u-demo-01");
+            var users = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<Member>>();
+            Assert.True(account.IsDemo);
+            // Exercise the IsDemo guard independently of the absent credentials and lockout.
+            account.Email = email;
+            account.NormalizedEmail = users.NormalizeEmail(email);
+            account.PasswordHash = users.PasswordHasher.HashPassword(account, TestPassword);
+            account.LockoutEnd = null;
+            await db.SaveChangesAsync();
+        }
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", (await Get(client, "/api/auth/csrf")).GetProperty("token").GetString());
+        await Code(client.PostAsJsonAsync("/api/auth/login", new { email, password = TestPassword }), 401, "InvalidCredentials");
+        using var me = await client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
+    }
+
+    [Fact]
+    public async Task BalanceRejectionsFromParticipantsReachOpsWithoutEnteringJournal()
+    {
+        using var app = new MarketFactory(frozen: true, demoTools: true, initialCash: 1, initialShares: 0);
+        using var client = app.CreateClient();
+        using var on = await DemoPost(client, app.Key, "demo/participants", new { enabled = true });
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        using var speed = await DemoPost(client, app.Key, "demo/speed", new { speed = 30 });
+        Assert.Equal(HttpStatusCode.OK, speed.StatusCode);
+        client.DefaultRequestHeaders.Add("X-Admin-Key", app.Key);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        JsonElement summary;
+        do
+        {
+            summary = await client.GetFromJsonAsync<JsonElement>("/api/admin/ops", limit.Token);
+            if (summary.GetProperty("demoParticipants").GetInt32() == 8 && summary.GetProperty("rejects").TryGetProperty("InsufficientShares", out _)) break;
+            await Task.Delay(100, limit.Token);
+        } while (true);
+        Assert.Equal(0, summary.GetProperty("members").GetInt32()); // demo accounts are not signups
+        Assert.Equal(30, summary.GetProperty("speed").GetInt32());
+        Assert.Equal(4, summary.GetProperty("rejects").GetProperty("InsufficientCash").GetInt32());
+        Assert.Equal(4, summary.GetProperty("rejects").GetProperty("InsufficientShares").GetInt32());
+        Assert.Empty(JournalReader.Read(app.JournalPath).Commands);
+    }
+
+    [Fact]
+    public async Task DemoRoutesAreGatedAndBackupReturnsOnlyPublishedFile()
+    {
+        using var off = new MarketFactory();
+        using var disabled = off.CreateClient();
+        Assert.Equal(HttpStatusCode.NotFound, (await disabled.GetAsync("/api/admin/demo")).StatusCode);
+        using var offSpeed = await DemoPost(disabled, off.Key, "demo/speed", new { speed = 30 });
+        using var offParticipants = await DemoPost(disabled, off.Key, "demo/participants", new { enabled = true });
+        using var offBackup = await Admin(disabled, off.Key, "backup");
+        Assert.All(new[] { offSpeed, offParticipants, offBackup }, response => Assert.Equal(HttpStatusCode.NotFound, response.StatusCode));
+        using var on = new MarketFactory(demoTools: true);
+        using var guest = on.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync("/api/admin/demo")).StatusCode);
+        using var member = await TradingClient(on);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/admin/demo")).StatusCode);
+        using var invalid = await DemoPost(guest, on.Key, "demo/speed", new { speed = 7 });
+        await AssertError(invalid, HttpStatusCode.BadRequest, "InvalidSpeed");
+        using var backup = await Admin(guest, on.Key, "backup");
+        var file = Assert.Single((await Json(backup)).GetProperty("files").EnumerateArray());
+        var name = file.GetProperty("name").GetString()!;
+        Assert.Equal(name, Path.GetFileName(name));
+        Assert.Equal(new FileInfo(Path.Combine(on.BackupDirectory, name)).Length, file.GetProperty("bytes").GetInt64());
+    }
+
+    private static async Task<HttpResponseMessage> DemoPost(HttpClient client, string key, string route, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/" + route) { Content = JsonContent.Create(body) };
+        request.Headers.Add("X-Admin-Key", key);
+        return await client.SendAsync(request);
     }
 
     private sealed class ThrowingHub(ILogger<DefaultHubLifetimeManager<MarketHub>> logger)
@@ -659,6 +937,27 @@ public sealed class MarketTests
         return await channel.Reader.ReadAsync(timeout.Token);
     }
 
+    private static readonly string TestPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(20));
+    private static async Task<HttpClient> TradingClient(WebApplicationFactory<Program> app)
+    {
+        var client = app.CreateClient();
+        var suffix = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            app.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Market:JournalPath"]!)));
+        var email = suffix[..24] + "@example.invalid";
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", (await Get(client, "/api/auth/csrf")).GetProperty("token").GetString());
+        using var registered = await client.PostAsJsonAsync("/api/auth/register", new { email, password = TestPassword, nickname = "trader" });
+        var registrationError = registered.StatusCode == HttpStatusCode.Created ? null : (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
+        if (registered.StatusCode == HttpStatusCode.Conflict && registrationError == "EmailTaken")
+        {
+            using var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password = TestPassword });
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        }
+        else if (registered.StatusCode != HttpStatusCode.Created) throw new InvalidOperationException(registrationError);
+        client.DefaultRequestHeaders.Remove("X-CSRF-TOKEN");
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", (await Get(client, "/api/auth/csrf")).GetProperty("token").GetString());
+        return client;
+    }
+
     private static async Task<JsonElement> Place(HttpClient client, string side, long price, long quantity)
     {
         using var response = await client.PostAsJsonAsync("/api/orders", new { side, price, quantity });
@@ -682,23 +981,25 @@ public sealed class MarketTests
         Assert.Equal(status, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(code, body.GetProperty("error").GetString());
-        Assert.NotEmpty(body.GetProperty("message").GetString()!);
+        if (code != "Unauthorized") Assert.NotEmpty(body.GetProperty("message").GetString()!);
     }
 
     private static void AssertHash(JsonElement before, JsonElement after)
     {
         Assert.Equal(before.GetProperty("seq").GetInt64(), after.GetProperty("seq").GetInt64());
         Assert.Equal(before.GetProperty("stateHash").GetString(), after.GetProperty("stateHash").GetString());
+        Assert.Equal(before.GetProperty("ledgerHash").GetString(), after.GetProperty("ledgerHash").GetString());
         Assert.True(after.GetProperty("restoredFromJournal").GetBoolean());
     }
 
     private sealed class MarketFactory(string? existingPath = null, int speed = 1, bool bots = false,
         bool frozen = false, bool isolateJournal = false, string? dailyReset = null, string intensity = "1.0",
-        bool throwBroadcast = false, string? summaryPath = null, int ordersPerSecond = 20, string? proxyNetwork = null) : WebApplicationFactory<Program>
+        bool throwBroadcast = false, string? summaryPath = null, int ordersPerSecond = 20, string? proxyNetwork = null, long initialCash = 10_000_000, bool allowMissingRound = false, string? restoreRoot = null, bool demoTools = false, long initialShares = 1_000, int demoAutoRevertMinutes = 60) : WebApplicationFactory<Program>
     {
         public string JournalPath { get; } = existingPath ?? (isolateJournal
             ? Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"), "market.jsonl")
             : Path.Combine(AppContext.BaseDirectory, $"test-{Guid.NewGuid():N}.jsonl"));
+        public string BackupDirectory => JournalPath + ".backups";
         public string[] Archives() => Directory.GetFiles(Path.GetDirectoryName(JournalPath)!, "market-*.jsonl");
         public string Key { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         public TestClock Clock { get; } = new(frozen);
@@ -707,6 +1008,12 @@ public sealed class MarketTests
             .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Market:JournalPath"] = JournalPath, ["Market:AdminKey"] = Key,
+                ["Market:DatabasePath"] = (restoreRoot is null ? JournalPath + ".db" : Path.Combine(restoreRoot, "hoga.db")), ["Market:KeysPath"] = (restoreRoot is null ? JournalPath + ".keys" : Path.Combine(restoreRoot, "keys")),
+                ["Operations:BackupDirectory"] = BackupDirectory,
+                ["Market:AllowMissingRoundMetadata"] = allowMissingRound.ToString(),
+                ["Market:InitialCash"] = initialCash.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Market:InitialShares"] = initialShares.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["Market:DemoTools"] = demoTools.ToString(),
+                ["Market:DemoAutoRevertMinutes"] = demoAutoRevertMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["Market:OrdersPerSecond"] = ordersPerSecond.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["Market:TrustedProxyNetwork"] = proxyNetwork,
                 ["Market:Bots"] = bots.ToString(), ["Market:BotIntensity"] = intensity,
@@ -720,10 +1027,11 @@ public sealed class MarketTests
                 if (throwBroadcast) services.AddSingleton<HubLifetimeManager<MarketHub>, ThrowingHub>();
             });
 
-        public HubConnection Connect() => new HubConnectionBuilder()
+        public HubConnection Connect(string? session = null) => new HubConnectionBuilder()
             .WithUrl(new Uri(Server.BaseAddress, "/hubs/market"), options =>
             {
                 options.Transports = HttpTransportType.LongPolling;
+                if (session is not null) options.Headers["Cookie"] = session;
                 options.HttpMessageHandlerFactory = _ => Server.CreateHandler();
             }).Build();
 
@@ -731,12 +1039,19 @@ public sealed class MarketTests
         {
             base.Dispose(disposing);
             if (!disposing || existingPath is not null) return;
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (isolateJournal)
             {
                 var directory = Path.GetDirectoryName(JournalPath)!;
                 if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
             }
-            else File.Delete(JournalPath);
+            else
+            {
+                File.Delete(JournalPath);
+                foreach (var file in Directory.GetFiles(Path.GetDirectoryName(JournalPath)!, Path.GetFileName(JournalPath) + ".*")) File.Delete(file);
+                if (Directory.Exists(JournalPath + ".keys")) Directory.Delete(JournalPath + ".keys", recursive: true);
+                if (Directory.Exists(BackupDirectory)) Directory.Delete(BackupDirectory, recursive: true);
+            }
         }
     }
 
@@ -744,7 +1059,7 @@ public sealed class MarketTests
     public async Task OrderAndCancelShareIpLimitButAdminAndReadsDoNot()
     {
         using var app = new MarketFactory(ordersPerSecond: 1);
-        using var client = app.CreateClient();
+        using var client = await TradingClient(app);
         using var order = await client.PostAsJsonAsync("/api/orders", new { side = "Buy", price = 10_000, quantity = 1 });
         Assert.Equal(HttpStatusCode.OK, order.StatusCode);
         using var limited = await client.DeleteAsync("/api/orders/missing");
@@ -753,7 +1068,7 @@ public sealed class MarketTests
         using var health = await client.GetAsync("/healthz");
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         using var unauthorized = await client.PostAsync("/api/admin/reset", null);
-        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorized.StatusCode);
     }
 
     [Fact]

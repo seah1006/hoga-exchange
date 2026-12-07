@@ -16,8 +16,16 @@ dist/
 .env.*
 !.env.example
 data/journal/
+data/backups/
+data/keys/
+data/*.db
+data/*.db-*
 *.log
 
 # IDE
 .idea/
 .vscode/
+
+/data/ef/
+**/data/hoga.db*
+**/data/keys/
