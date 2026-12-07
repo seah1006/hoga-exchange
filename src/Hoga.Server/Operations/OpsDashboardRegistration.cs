@@ -9,7 +9,7 @@ internal static class OpsDashboardRegistration
 
     internal static void AddOpsDashboard(this WebApplicationBuilder builder)
     {
-        builder.Services.AddSingleton<IOpsDemoState, ConfiguredOpsDemoState>();
+        builder.Services.AddSingleton<IOpsDemoState>(sp => sp.GetRequiredService<MarketLoop>());
         builder.Services.AddSingleton<OpsSampler>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<OpsSampler>());
         builder.Services.Configure<RateLimiterOptions>(options => options.AddPolicy(Policy, context =>

@@ -23,6 +23,9 @@ internal sealed class MarketOptions
     public long InitialShares { get; set; } = 1_000; // 임의 지정
     public long BasePrice { get; set; } = 10_000;
     public int Speed { get; set; } = 1;
+    public bool DemoTools { get; set; }
+    public int DemoParticipantCount { get; set; } = 8; // 임의 지정
+    public long DemoSeed { get; set; } = 618; // 임의 지정
     public int RequestTimeoutMs { get; set; } = 5000;
     public bool AllowMissingRoundMetadata { get; set; }
     public string JournalPath { get; set; } = "data/journal/market.jsonl";
@@ -77,19 +80,24 @@ internal sealed partial class MarketLoop(
     internal Task<T> Read<T>(Func<T> work, CancellationToken ct) =>
         Invoke(() => ValueTask.FromResult(work()), ct, readOnly: true);
 
-    internal Task<object> Place(string owner, Side side, long price, long quantity, CancellationToken ct) => Invoke(async () =>
+    internal Task<object> Place(string owner, Side side, long price, long quantity, CancellationToken ct) => Invoke(() => PlaceMember(owner, side, price, quantity, LogicalNow()), ct);
+
+    private async ValueTask<object> PlaceMember(string owner, Side side, long price, long quantity, long logicalTime)
     {
         var next = checked(_seq + 1);
         var id = OrderId(next);
         if (_withdrawn.Contains(owner)) return (object)new { orderId = (string?)null, accepted = false, reason = "UnknownOrder", ruleId = (string?)null };
-        var command = new PlaceLimitOrder(id, side, price, quantity, owner, next, LogicalNow());
+        var command = new PlaceLimitOrder(id, side, price, quantity, owner, next, logicalTime);
         if (_ledger.Check(command) is { } reason)
-            return (object)new { orderId = (string?)null, accepted = false, reason, ruleId = (string?)null };
+        {
+            metrics.BalanceRejected(reason);
+            return new { orderId = (string?)null, accepted = false, reason, ruleId = (string?)null };
+        }
         var events = await Process(command);
         var failure = events.OfType<OrderRejected>().SingleOrDefault();
         return (object)new { orderId = failure is null ? id : null, accepted = failure is null,
             reason = failure?.Reason.ToString(), ruleId = failure?.RuleId };
-    }, ct);
+    }
 
     internal Task<object?> Cancel(string owner, string id, CancellationToken ct) => Invoke(async () =>
     {
@@ -147,6 +155,7 @@ internal sealed partial class MarketLoop(
             foreach (var trade in _projection.Trades) await client.SendAsync("trade", trade, send.Token);
             await client.SendAsync("bookSnapshot", _projection.Snapshot(_engine, _seq), send.Token);
             if (owner is not null && !_withdrawn.Contains(owner)) await client.SendAsync("accountUpdate", AccountView(owner), send.Token);
+            await client.SendAsync("demoState", DemoState, send.Token);
             await hub.Groups.AddToGroupAsync(id, MarketHub.Group, send.Token);
             if (owner is not null && !_withdrawn.Contains(owner)) _online[id] = owner;
             return true;
@@ -287,6 +296,7 @@ internal sealed partial class MarketLoop(
         _timeAtStart = _projection.LogicalTimeMs;
         _timeOrigin = time.GetTimestamp();
         _nextBotTick = (_timeAtStart / LiveBots.TickMs + 1) * LiveBots.TickMs;
+        ResetParticipantSchedule(_timeAtStart);
     }
 
     private void ScheduleDailyReset(DateTimeOffset now)
@@ -374,7 +384,9 @@ internal sealed partial class MarketLoop(
         logger.LogInformation("Market restored: restoredFromJournal=true, seq={Sequence}, hash={Hash}", _seq, restored.StateHash);
     }
 
-    private long LogicalNow() => checked(_timeAtStart + (long)time.GetElapsedTime(_timeOrigin).TotalMilliseconds * configuration.Value.Speed);
+    private long LogicalNow() => LogicalAt(time.GetTimestamp());
+    private long LogicalAt(long stamp) => checked(_timeAtStart +
+        (long)time.GetElapsedTime(_timeOrigin, stamp).TotalMilliseconds * DemoState.Speed);
 
     private async Task OnTick()
     {
@@ -390,7 +402,8 @@ internal sealed partial class MarketLoop(
         // Continuous matching does not require periodic input. Avoid idle writes and sequence/hash churn.
         if (_projection.Vi is not null)
             await Process(new AdvanceTime(checked(_seq + 1), LogicalNow()));
-        if (_bots is not null && !_botBatchQueued && _nextBotTick <= LogicalNow())
+        if (!_botBatchQueued && ((_bots is not null && _nextBotTick <= LogicalNow()) ||
+            (_participants.Length > 0 && _nextParticipantTick <= LogicalNow())))
             _botBatchQueued = _requests.Writer.TryWrite(new BotBatch(RunBots));
         await PublishSnapshotIfDue();
     }
@@ -399,7 +412,11 @@ internal sealed partial class MarketLoop(
     {
         _botBatchQueued = false;
         var attempts = _journalAttempts;
-        try { await RunBotTicks(); }
+        try
+        {
+            if (_bots is not null) await RunBotTicks();
+            await RunParticipants(LogicalNow());
+        }
         catch (Exception ex) when (_journalAttempts == attempts && !_stopping.IsCancellationRequested)
         { logger.LogWarning("Discarding bot batch that did not reach the journal ({FailureType})", ex.GetType().Name); }
     }

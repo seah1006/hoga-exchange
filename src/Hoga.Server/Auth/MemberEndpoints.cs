@@ -96,7 +96,7 @@ internal static partial class Members
             var user = await users.FindByEmailAsync(email);
             var locked = user is not null && await users.IsLockedOutAsync(user);
             var success = false;
-            if (user is null || locked)
+            if (user is null || user.IsDemo || locked)
                 _ = hasher.VerifyHashedPassword(new Member(), attempts.DummyHash, password);
             else
             {

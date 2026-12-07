@@ -79,7 +79,7 @@ internal sealed partial class BackupService(IConfiguration config, IWebHostEnvir
         }
     }
 
-    internal async Task RunOnce(DateTimeOffset at, CancellationToken stop = default)
+    internal async Task<BackupFile?> RunOnce(DateTimeOffset at, CancellationToken stop = default)
     {
         await _singleRun.WaitAsync(stop);
         string? staging = null;
@@ -120,9 +120,10 @@ internal sealed partial class BackupService(IConfiguration config, IWebHostEnvir
             var destination = Path.Combine(directory, "hoga-" + at.UtcDateTime.ToString(Stamp, CultureInfo.InvariantCulture) + "Z.zip");
             File.Move(archive, destination, overwrite: true);
             logger.LogInformation("Recovery bundle completed at {BackupTime}", at.UtcDateTime);
+            return new(Path.GetFileName(destination), new FileInfo(destination).Length);
         }
         catch (Exception ex) when (!stop.IsCancellationRequested)
-        { logger.LogWarning("Recovery bundle failed ({FailureType})", ex.GetType().Name); }
+        { logger.LogWarning("Recovery bundle failed ({FailureType})", ex.GetType().Name); return null; }
         finally
         {
             if (staging is not null)
@@ -166,3 +167,5 @@ internal sealed class BackupCheckpoint : IAsyncDisposable
         foreach (var (_, input, _) in Files) await input.DisposeAsync();
     }
 }
+
+internal sealed record BackupFile(string Name, long Bytes);

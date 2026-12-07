@@ -42,9 +42,9 @@ internal static class AccountEndpoints
     }
     private static IResult View(string round, DateTime updatedAtUtc, IEnumerable<RoundEntry> records, string? id)
     {
-        var entries = records.Take(50).Select(e => new { e.Rank, e.Nickname, e.ReturnBp, e.Valuation }).ToArray();
+        var entries = records.Take(50).Select(e => new { e.Rank, e.Nickname, e.ReturnBp, e.Valuation, isDemo = MarketLoop.IsDemoOwner(e.MemberId) }).ToArray();
         var member = records.FirstOrDefault(e => e.MemberId == id);
         return Results.Ok(new { round, updatedAtUtc, entries,
-            me = member is null ? null : new { member.Rank, member.ReturnBp, member.Valuation } });
+            me = member is null ? null : new { member.Rank, member.ReturnBp, member.Valuation, isDemo = MarketLoop.IsDemoOwner(member.MemberId) } });
     }
 }

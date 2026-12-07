@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Hoga.Server;
 internal sealed class Member : IdentityUser
 {
+    public bool IsDemo { get; set; }
     public string Nickname { get; set; } = null!;
     public string NormalizedNickname { get; set; } = null!;
 }

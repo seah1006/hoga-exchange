@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -124,6 +126,49 @@ public sealed class OpsDashboardTests
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         using var other = await client.PostAsJsonAsync("/api/admin/scenario", new { name = "Calm" });
         Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+    }
+
+    [Fact]
+    public async Task SignalRConnectionsAreCountedAcrossReconnect()
+    {
+        using var factory = new OpsFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Admin-Key", factory.Key);
+        await ExpectConnections(0);
+        await using var hub = new HubConnectionBuilder().WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/market"), options =>
+        {
+            options.Transports = HttpTransportType.WebSockets;
+            options.WebSocketFactory = async (context, ct) =>
+                await factory.Server.CreateWebSocketClient().ConnectAsync(context.Uri, ct);
+            options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+        }).Build();
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var snapshot = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var listener = hub.On<JsonElement>("bookSnapshot", _ => snapshot.TrySetResult());
+            await hub.StartAsync();
+            await snapshot.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await ExpectConnections(1);
+            await hub.StopAsync();
+            await ExpectConnections(0);
+        }
+
+        async Task ExpectConnections(int count)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            var actual = -1;
+            try
+            {
+                do
+                {
+                    var summary = await client.GetFromJsonAsync<JsonElement>("/api/admin/ops", timeout.Token);
+                    actual = summary.GetProperty("connections").GetInt32();
+                    if (actual == count) return;
+                    await Task.Delay(250, timeout.Token);
+                } while (true);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested) { Assert.Equal(count, actual); }
+        }
     }
 
     private static void Keys(JsonElement item, string keys) => Assert.Equal(keys.Split(' ').Order(StringComparer.Ordinal),

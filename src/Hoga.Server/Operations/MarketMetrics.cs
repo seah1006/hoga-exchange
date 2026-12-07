@@ -14,7 +14,7 @@ internal sealed partial class MarketMetrics : IDisposable
     private readonly Counter<long> _accepted, _rejected, _trades;
     private readonly Histogram<double> _duration;
     private readonly object _gate = new();
-    private readonly Dictionary<string, long> _rejections = Enum.GetValues<RejectReason>()
+    private readonly Dictionary<string, long> _rejections = Enum.GetNames<RejectReason>().Concat(["InsufficientCash", "InsufficientShares"])
         .ToDictionary(r => r.ToString(), _ => 0L, StringComparer.Ordinal);
     private readonly Distribution[] _latency = [new(), new()];
     private long _acceptedCount, _tradeCount, _connections;
@@ -60,7 +60,12 @@ internal sealed partial class MarketMetrics : IDisposable
     public void Disconnect() => Interlocked.Decrement(ref _connections);
     public void JournalElapsed(long start) => _duration.Record(Stopwatch.GetElapsedTime(start).TotalSeconds, new KeyValuePair<string, object?>("stage", "journal"));
     public void EngineElapsed(long start) => _duration.Record(Stopwatch.GetElapsedTime(start).TotalSeconds, new KeyValuePair<string, object?>("stage", "engine"));
-    public void Rejected(RejectReason reason) => _rejected.Add(1, new KeyValuePair<string, object?>("reason", reason.ToString()));
+    public void Rejected(RejectReason reason) => RecordRejection(reason.ToString());
+    public void BalanceRejected(string reason)
+    {
+        if (reason is "InsufficientCash" or "InsufficientShares") RecordRejection(reason);
+    }
+    private void RecordRejection(string reason) => _rejected.Add(1, new KeyValuePair<string, object?>("reason", reason));
 
     public void Observe(OrderCommand command, IReadOnlyList<EngineEvent> events)
     {
