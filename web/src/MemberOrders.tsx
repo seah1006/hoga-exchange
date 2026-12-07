@@ -16,12 +16,13 @@ const open = ({ status, remainingQuantity }: AccountOrder) => remainingQuantity 
 export const maxBuy = (cash: number, price: number) => Number.isSafeInteger(price) && price > 0 ? Math.floor(cash / price) : 0
 
 type Data<T> = { value?: T; error: string }
-export function MemberOrders({ source, book, price, onPrice, showAccount, online }: { source: MemberSource; book: BookSnapshot; price: string; onPrice: (value: string) => void; showAccount: boolean; online: boolean }) {
+export function MemberOrders({ source, book, price, onPrice, example = 0, showAccount, online }: { source: MemberSource; book: BookSnapshot; price: string; onPrice: (value: string) => void; example?: number; showAccount: boolean; online: boolean }) {
   const [account, setAccount] = useState<Data<Account>>({ error: '' })
   const [orders, setOrders] = useState<Data<AccountOrder[]>>({ error: '' })
   const [trades, setTrades] = useState<Data<AccountTrade[]>>({ error: '' })
   const [side, setSide] = useState<Side>('Buy')
-  const [quantity, setQuantity] = useState('100')
+  const [quantity, setQuantity] = useState(example ? '10' : '100')
+  useEffect(() => { if (example) { setSide('Buy'); setQuantity('10') } }, [example])
   const [notice, setNotice] = useState<{ text: string; error?: boolean; rule?: string | null }>()
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState('')

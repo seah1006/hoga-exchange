@@ -305,3 +305,65 @@ test.each(['로그아웃', '탈퇴'])('%s 성공 시 토큰 재발급을 기다�
   expect(screen.queryByRole('heading', { name: '내 주문' })).toBeNull()
   expect(screen.queryByRole('table', { name: '내 체결 내역' })).toBeNull()
 })
+
+test('시연 탭은 관리자 전용이며 일반 화면의 배속은 SignalR로 갱신된다', async () => {
+  const { emit, fetcher } = setup()
+  await screen.findByText(members.profile.nickname)
+  expect(screen.queryByRole('button', { name: '시연' })).toBeNull()
+  emit('demoState', { speed: 30, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 } })
+  expect(screen.getByText('30배속')).toBeDefined()
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+test('시연 설정, 주문 예시, 복구 비교, 백업과 확인 후 초기화를 처리한다', async () => {
+  const { fetcher, book, showBook } = setup(true)
+  const demo = { speed: 1, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 } }
+  const hash = { seq: 5, stateHash: 'market-hash', ledgerHash: 'ledger-hash', restoredFromJournal: false }
+  fetcher.mockImplementation(async (input, init) => {
+    switch (String(input)) {
+      case '/api/admin/demo': return Response.json(demo)
+      case '/api/admin/demo/speed': return Response.json({ ...demo, speed: JSON.parse(String(init?.body)).speed })
+      case '/api/admin/demo/participants': return Response.json({ ...demo, speed: 30, participants: { enabled: true, count: 8 } })
+      case '/api/state/hash': return Response.json(hash)
+      case '/api/admin/backup': return Response.json({ ok: true, completedAtUtc: '2026-12-07T00:00:00Z', files: [{ name: 'backup.zip', bytes: 512 }] })
+      default: return Response.json({ ok: true })
+    }
+  })
+  showBook(book)
+  fireEvent.click(await screen.findByRole('button', { name: '시연' }))
+  await screen.findByText('현재 1배속')
+  fireEvent.click(screen.getByRole('button', { name: '30배속' }))
+  await screen.findByText('현재 30배속')
+  fireEvent.click(screen.getByRole('button', { name: '가상 참가자 켜기' }))
+  await screen.findByText('가상 참가자 8명')
+  fireEvent.click(screen.getByRole('button', { name: '주문창에 채우기' }))
+  await screen.findByText('주문 가능 현금')
+  expect((screen.getByLabelText('가격(원)') as HTMLInputElement).value).toBe('13050')
+  expect((screen.getByLabelText('수량(주)') as HTMLInputElement).value).toBe('10')
+  expect(fetcher.mock.calls.some(([url]) => url === '/api/orders')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '시연' }))
+  fireEvent.click(screen.getByRole('button', { name: '강제 종료 모의 실행' }))
+  const table = await screen.findByRole('table', { name: '복구 전후 비교' })
+  expect(within(table).getAllByText('ledger-hash')).toHaveLength(2)
+  expect(screen.getByText('상태·원장 해시 모두 일치')).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: '즉시 백업 실행' }))
+  await screen.findByText('backup.zip (512 B)')
+  const modal = document.querySelector('dialog.demo-confirm') as HTMLDialogElement
+  modal.showModal = () => { modal.open = true }
+  modal.close = () => { modal.open = false }
+  fireEvent.click(screen.getByRole('button', { name: '시장 초기화 검토' }))
+  const confirmation = screen.getByRole('dialog', { name: '현재 라운드를 종료할까요?' })
+  expect(within(confirmation).getByRole('button', { name: '취소' })).toBeDefined()
+  expect(fetcher.mock.calls.some(([url]) => url === '/api/admin/reset')).toBe(false)
+  fireEvent.click(within(confirmation).getByRole('button', { name: '라운드 종료 및 초기화' }))
+  await screen.findByText('새 라운드를 열었습니다.')
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/admin/reset')).toHaveLength(1)
+})
+
+test('서버가 시연 API 404를 반환하면 조작을 노출하지 않는다', async () => {
+  const { fetcher } = setup(true)
+  fetcher.mockResolvedValue(new Response(null, { status: 404 }))
+  fireEvent.click(await screen.findByRole('button', { name: '시연' }))
+  expect(await screen.findByText('이 서버에서는 시연 도구가 꺼져 있습니다.')).toBeDefined()
+  expect(screen.queryByRole('button', { name: '즉시 백업 실행' })).toBeNull()
+})

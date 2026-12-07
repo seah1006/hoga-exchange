@@ -1,0 +1,16 @@
+/* 발표용 타이포·간격 (임의 지정) */
+.demo-showcase { display: grid; gap: 1rem; font-size: 1.15rem; }
+.demo-toolbar { position: sticky; top: 0; z-index: 1; }
+.demo-toolbar .row + .row { margin-top: .7rem; }
+.demo-showcase h2 { font-size: 1.9rem; }
+.demo-showcase h3 { margin-top: 0; font-size: 1.4rem; }
+.demo-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem; }
+.demo-step-id { font-size: 1.8rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.demo-hashes { flex-basis: 100%; min-width: 0; }
+.demo-hashes table { width: 100%; table-layout: fixed; }
+.demo-hashes code { overflow-wrap: anywhere; }
+.demo-showcase button { min-height: 2.75rem; font-size: 1rem; }
+.demo-danger { border: 2px solid currentColor; font-weight: 700; }
+.demo-confirm { max-width: min(35rem, 90vw); color: inherit; }
+.demo-confirm::backdrop { background: rgb(0 0 0 / 60%); }
+@media (max-width: 640px) { .demo-toolbar { position: static; } .demo-step { gap: .5rem; } }
