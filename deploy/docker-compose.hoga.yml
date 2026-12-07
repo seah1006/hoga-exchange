@@ -16,7 +16,7 @@ services:
       DOTNET_GCHeapHardLimit: '0x6000000' # 임의 지정: 96 MiB managed heap
       Market__AdminKey: ${Market__AdminKey:?configure in the server .env}
       Market__TrustedProxyNetwork: ${HOGA_EDGE_IPV4_SUBNET:?set the private Caddy/Hoga bridge IPv4 CIDR}
-      Market__DemoTools: 'true' # 임의 지정: 공개 발표 시연용
+      Market__DemoTools: ${HOGA_DEMO_TOOLS:-false}
       Market__Speed: '1'
       Market__BotIntensity: '0.10' # 임의 지정: public workload target ≤3 new orders/s
       Market__DailyResetLocalTime: '05:00' # 임의 지정: Asia/Seoul

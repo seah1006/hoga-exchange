@@ -40,14 +40,14 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
 
 > **평소 자동 기동 배포 경로를 이번에는 쓰지 않는다.** 발표 저널에는 서비스가 요구하는 `.round`가 없어 직접 교체하면 시작하지 않는다. 옛 저널은 보관하고 새 장을 연다. `Market__AllowMissingRoundMetadata`로 검사를 우회하지 않는다. 이 절차는 호가만 멈춘다. 발표 버전 보관 비용과 짧은 중단이 생기고, 옛 장을 서비스 화면에서 이어 볼 수 없다.
 
-1. **배포 전**: 메인이 통합 `main` 빌드·테스트를 통과시키고, TASK-018이 실제 이미지에 들어 있는지 확인한다. 로컬 리허설 기준 `823119f`는 `Market__DemoTools` 키를 해석하는 TASK-018 구현이 없으므로, Compose에 `'true'`가 있어도 시연 동작 확인은 최종 이미지에서 따로 한다. 호가·골목장부 HTTPS 헬스와 서버 자원(`free -m`, `df -h`, `swapon --show`, `docker stats --no-stream`)을 기록한다. 동시에 실행 중인 호가 배포·복구 자동화를 멈춘다. 골목장부 Compose/Caddy는 재시작하지 않는다.
+1. **배포 전**: 메인이 통합 `main` 빌드·테스트를 통과시키고, TASK-018이 실제 이미지에 들어 있는지 확인한다. 로컬 리허설 기준 `823119f`는 `Market__DemoTools` 키를 해석하는 TASK-018 구현이 없으므로, `HOGA_DEMO_TOOLS=true`로 설정해도 시연 동작 확인은 최종 이미지에서 따로 한다. 호가·골목장부 HTTPS 헬스와 서버 자원(`free -m`, `df -h`, `swapon --show`, `docker stats --no-stream`)을 기록한다. 동시에 실행 중인 호가 배포·복구 자동화를 멈춘다. 골목장부 Compose/Caddy는 재시작하지 않는다.
 2. **전송만**: 메인 PC에서 기존 호가 서버의 SSH 호스트 키를 확인한 뒤 아래 명령을 실행한다. `Staged (not started)`의 태그를 기록한다. `-StageOnly`는 이미지 로드 및 새 Compose·이전 스크립트 전송까지만 하고 앱을 교체하지 않는다.
 
    ```powershell
    pwsh ./deploy/deploy_hoga.ps1 -StageOnly -Server '<계정>@<호스트>' -Key '<SSH 키 경로>'
    ```
 
-3. **서버에서 현재 릴리스와 볼륨 확인**: 아래 명령은 메인 운영자용이다. 기존 `~/hoga/.env`는 그대로 두고 권한만 확인한다. `docker compose config`를 `-q` 없이 출력하거나 전체 `docker inspect` 결과를 남기지 않는다. 기존 컨테이너의 이미지와 릴리스를 읽고 서로 맞는지 확인한다. 옛 Compose가 없으면 실제 배포 커밋(기록 `74e7d42`)의 파일을 확보할 때까지 진행하지 않는다.
+3. **서버에서 현재 릴리스와 볼륨 확인**: 아래 명령은 메인 운영자용이다. 기존 `~/hoga/.env`는 권한과 발표용 설정만 확인한다. `docker compose config`를 `-q` 없이 출력하거나 전체 `docker inspect` 결과를 남기지 않는다. 기존 컨테이너의 이미지와 릴리스를 읽고 서로 맞는지 확인한다. 옛 Compose가 없으면 실제 배포 커밋(기록 `74e7d42`)의 파일을 확보할 때까지 진행하지 않는다.
 
    ```sh
    cd ~/hoga
@@ -66,6 +66,8 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
    oldc config -q && newc config -q
    ```
 
+   발표용 배포라면 서버의 `~/hoga/.env`에 `HOGA_DEMO_TOOLS=true`를 추가한다(이미 있으면 값만 바꿔 한 줄로 유지). 발표용이 아니면 설정하지 않거나 `false`를 유지한다. 호출 셸에 별도로 export한 값이 `.env`보다 우선하지 않도록 `unset HOGA_DEMO_TOOLS` 한 뒤 `newc config -q`로 검증한다.
+
    기대값: `hoga_journal /data/journal` 및 `hoga/journal`. `old_dir`, `old_image`, `new_dir`, `new_image`, `archive_id`를 운영 기록에 남긴다(비밀 아님). 아래는 각 명령이 성공한 것을 확인한 후 다음 명령으로 넘어간다. 명령을 묶어 실패를 무시하지 않는다.
 
 4. **호가만 중지 → 옛 저널 보관**:
@@ -79,7 +81,7 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
      "$new_image" -ec 'test -s "/data/journal/.v1-archive-$1/market.jsonl"; test -f "/data/journal/.v1-archive-$1/.migration-complete"; test ! -e /data/journal/market.jsonl' check "$archive_id"
    ```
 
-   같은 `hoga_journal` 안의 `.v1-archive-<ID>/`로 활성·이전 저널 파일들을 이동한다(삭제 없음, `app`이 쓰는 0700 디렉터리). `archive`는 비어 있는 저널, 서비스 `.round`, 잘못된 볼륨/권한 또는 이미 같은 ID로 실행한 경우를 거부한다. 파일별 `mv`로 **전체가 단일 트랜잭션은 아니다**. 완료 마커가 없거나 성공 확인에 실패하면 앱을 시작하지 말고, 볼륨을 읽기 전용으로 조사해 활성 루트와 보관 폴더의 파일을 확인한다. 기존 보관 폴더를 덮어쓰거나 `down -v` 하지 않는다.
+   같은 `hoga_journal` 안의 `.v1-archive-<ID>/`로 활성·이전 저널 파일들을 이동한다(삭제 없음, `app`이 쓰는 0700 디렉터리). `archive`는 비어 있는 저널, 서비스 `.round`, 잘못된 볼륨/권한 또는 보관 파일과 활성 파일의 이름 충돌을 거부한다. 파일별 `mv`로 **전체가 단일 트랜잭션은 아니다**. 완료 마커가 없거나 성공 확인에 실패하면 아래 **중간 실패 시** 절차를 따른다.
 
 5. **같은 프로젝트로 서비스 기동 및 점검**:
 
@@ -87,12 +89,12 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
    newc up -d --wait --wait-timeout 120 hoga
    newc ps hoga
    docker inspect -f '{{.State.Health.Status}} OOM={{.State.OOMKilled}} restarts={{.RestartCount}}{{range .Mounts}}{{println .Name .Destination}}{{end}}' hoga-hoga-1
-   newc exec -T hoga sh -ec 'id; stat -c "%a %u:%g %n" /data /data/journal /data/keys /data/backups; test -w /data && test -w /data/journal && test -w /data/keys && test -w /data/backups; test -s /data/hoga.db; ls -1 /data/journal/market.jsonl.*.round /data/backups/hoga-*.zip'
+   newc exec -T hoga sh -ec 'id; stat -c "%a %u:%g %n" /data /data/journal /data/keys /data/backups; test -w /data && test -w /data/journal && test -w /data/keys && test -w /data/backups; test -s /data/hoga.db; ls -1 /data/journal/market.jsonl.*.round'
    curl -fsS 'https://hoga-158-180-72-47.sslip.io/healthz'
    curl -fsS -o /dev/null 'https://sss-158-180-72-47.sslip.io/api/health/db'
    ```
 
-   앱 사용자 소유와 `hoga_data /data`, `hoga_journal /data/journal` 양쪽을 확인한다. 초기 ZIP은 비동기 생성이므로 목록에 아직 없으면 잠시 뒤 재확인한다. 백업·인증 키의 **내용은 출력하지 않는다**. 관리자 계정이 아직 없을 때만 신뢰된 Bash에서 생성한다(셸 추적 비활성, 암호는 표준 입력만).
+   앱 사용자 소유와 `hoga_data /data`, `hoga_journal /data/journal` 양쪽을 확인한다. 초기 ZIP은 비동기 생성이므로 기동 명령과 분리해서 `newc exec -T hoga sh -c 'ls -1 /data/backups/hoga-*.zip'`로 확인한다. 아직 없으면 잠시 뒤 재확인한다. 백업·인증 키의 **내용은 출력하지 않는다**. 관리자 계정이 아직 없을 때만 신뢰된 Bash에서 생성한다(셸 추적 비활성, 암호는 표준 입력만).
 
    ```bash
    set +x
@@ -101,7 +103,23 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
    cli_status=$?; unset hoga_admin_password; test "$cli_status" -eq 0
    ```
 
-   브라우저에서 HTTPS 가입, 로그아웃, 로그인, 계좌, 관리자 운영 탭·시연 기능, 백업 표시, WebSocket·호가·체결을 점검한다. 공개 장에 진단용 `/api/admin/reset`은 호출하지 않는다. `docker stats --no-stream hoga-hoga-1`, 헬스, 재시작/OOM 및 골목장부 응답을 점검한다. `Market__DemoTools: 'true'`는 발표용 임의 지정이며 발표 이후 상시 운영 설정으로 간주하지 않는다.
+   브라우저에서 HTTPS 가입, 로그아웃, 로그인, 계좌, 관리자 운영 탭·시연 기능, 백업 표시, WebSocket·호가·체결을 점검한다. 공개 장에 진단용 `/api/admin/reset`은 호출하지 않는다. `docker stats --no-stream hoga-hoga-1`, 헬스, 재시작/OOM 및 골목장부 응답을 점검한다.
+
+### 발표 후 시연 끄기
+
+1. 시연 탭에서 가상 참가자를 끄고 1배속으로 복귀한다. 설정 후 기본 60분(임의 지정, 실제 경과 시간)이 지나면 자동 해제되지만 운영 종료 때는 즉시 끈다.
+2. 서버 `~/hoga/.env`의 `HOGA_DEMO_TOOLS=false`로 바꾸고, 위의 `newc`로 호가만 재기동한다. `restart`는 환경 변경을 적용하지 않으므로 `up`으로 컨테이너를 다시 만든다.
+
+   ```sh
+   unset HOGA_DEMO_TOOLS
+   newc up -d --force-recreate --wait --wait-timeout 120 hoga
+   curl -fsS 'https://hoga-158-180-72-47.sslip.io/healthz'
+   test "$(curl -sS -o /dev/null -w '%{http_code}' 'https://hoga-158-180-72-47.sslip.io/api/admin/demo')" = 404
+   df -h
+   newc exec -T hoga du -sh /data/journal /data/journal/market.jsonl /data/backups
+   ```
+
+   디스크 여유, 활성 저널·전체 저널·백업 크기를 운영 기록에 남긴다. 시연 장시간 방치 위험은 줄지만 디스크 사용량 자체에 상한을 두지는 않는다.
 
 ### 12/09 되돌리기 (서비스 → 발표)
 
@@ -118,7 +136,11 @@ Oracle Ubuntu 24.04 x64, Docker·Caddy·2GB swap이 이미 설치된 골목장�
   curl -fsS -o /dev/null 'https://sss-158-180-72-47.sslip.io/api/health/db'
   ```
 
-- `restore`가 실패하면 옛 앱도 시작하지 않는다. `.migration-complete`와 양쪽 보관본을 검사한 뒤 복사 대상 파일 목록을 확인하고, 보존할 파일을 별도로 확보한 후 검증된 옛 파일만 활성 위치에 복사한다. 중도 실패한 보관을 새 ID로 무작정 재시도하지 않는다. 서비스로 다시 전환할 때는 과거 `.service-archive-<ID>/`를 무작정 덮지 말고 DB·저널·키가 같은 시점인 백업 묶음을 택해 아래 복원 절차를 따른다.
+- `restore`가 실패하면 옛 앱도 시작하지 말고 아래 절차를 따른다. 서비스로 다시 전환할 때는 과거 `.service-archive-<ID>/`를 무작정 덮지 말고 DB·저널·키가 같은 시점인 백업 묶음을 택해 아래 복원 절차를 따른다.
+
+### 중간 실패 시
+
+`archive` 또는 `restore`가 중단되면 호가를 멈춘 채 읽기 전용으로 활성 루트와 두 보관 폴더를 확인하고, 원인(여유 공간·권한 등)을 해결한 뒤 같은 모드·프로젝트·이미지·ID로 재실행한다. 새 ID를 만들거나 수동 덮어쓰기, `down -v`를 하지 않는다. `restore`의 `.service-move-complete`는 서비스 파일 보관만 끝났다는 뜻이며, 이미 복원된 파일은 바이트가 같을 때만 건너뛴다. 검사에서 충돌이 나오면 더 진행하지 않는다. 실패한 복사 조각은 보관본의 `.restore-staging/`에 남으며 활성 저널에는 나타나지 않는다. 해당 보관 폴더의 `.migration-complete`와 활성 경로를 확인하기 전에는 어느 버전도 기동하지 않는다. 보관 시작 전 검사에서만 거부돼 활성 파일이 그대로임을 확인했다면 `oldc start hoga`로 기존 앱을 다시 기동할 수 있다.
 
 ## 일반 업데이트·되돌리기 (같은 스키마)
 
