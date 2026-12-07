@@ -1,4 +1,4 @@
-import type { DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 
 export type MarketConnection = 'connecting' | 'syncing' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -11,7 +11,7 @@ export interface MarketSource {
   getExperimentSummary(): Promise<ExperimentSummary>
   getExperiment(id: string): Promise<Experiment | null>
   runScenario(name: Scenario): Promise<{ ok: boolean }>
-  crash(): Promise<{ ok: boolean }>
+  crash(): Promise<CrashResult>
   getStateHash(): Promise<StateHash>
 }
 

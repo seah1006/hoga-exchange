@@ -167,8 +167,13 @@ internal sealed partial class MarketLoop(
         }
     }, ct, readOnly: true);
 
-    internal Task Crash(CancellationToken ct) => Invoke(() =>
+    // 복구 전후 해시를 처리 루프 안의 같은 순번에서 함께 돌려준다. 시연 중 봇이 계속 거래해도 비교할 수 있게 한다.
+    internal sealed record CrashHashes(long Seq, string StateHash, string LedgerHash);
+    internal sealed record CrashResult(long Seq, CrashHashes Before, CrashHashes After);
+
+    internal Task<CrashResult> Crash(CancellationToken ct) => Invoke(() =>
     {
+        var seq = _seq;
         var before = _engine.ComputeStateHash();
         var beforeLedger = _ledger.Hash();
         _writer!.Dispose();
@@ -178,8 +183,9 @@ internal sealed partial class MarketLoop(
         Restore();
         var after = _engine.ComputeStateHash();
         logger.LogInformation("Crash simulation: seq={Sequence}, before={BeforeHash}, after={AfterHash}", _seq, before, after);
-        if (!StringComparer.Ordinal.Equals(before, after) || beforeLedger != _ledger.Hash()) throw new InvalidDataException("Crash recovery hash mismatch.");
-        return ValueTask.FromResult(true);
+        var afterLedger = _ledger.Hash();
+        if (!StringComparer.Ordinal.Equals(before, after) || beforeLedger != afterLedger) throw new InvalidDataException("Crash recovery hash mismatch.");
+        return ValueTask.FromResult(new CrashResult(seq, new(seq, before, beforeLedger), new(_seq, after, afterLedger)));
     }, ct);
 
     private async Task<T> Invoke<T>(Func<ValueTask<T>> work, CancellationToken ct, bool readOnly = false, bool waitForCompletion = false)

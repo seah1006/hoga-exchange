@@ -61,6 +61,9 @@ export interface ExperimentSummary {
   caveat: string
 }
 export interface StateHash { seq: number; stateHash: string; ledgerHash: string; restoredFromJournal: boolean }
+/** v0.7.1: 강제 종료 응답. 처리 루프 안 같은 순번에서 잰 복구 전후 해시(서버 모드만). */
+export interface CrashHashes { seq: number; stateHash: string; ledgerHash: string }
+export interface CrashResult { ok: boolean; seq?: number; before?: CrashHashes; after?: CrashHashes }
 
 export interface User { id: string; nickname: string; isAdmin: boolean }
 export interface Profile extends User { email: string }

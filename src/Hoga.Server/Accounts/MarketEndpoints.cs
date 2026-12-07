@@ -59,8 +59,8 @@ internal static class MarketEndpoints
         });
         admin.MapPost("/crash", async (HttpContext context, MarketLoop market) =>
         {
-            await market.Crash(context.RequestAborted);
-            return Results.Ok(new { ok = true });
+            var result = await market.Crash(context.RequestAborted);
+            return Results.Ok(new { ok = true, seq = result.Seq, before = result.Before, after = result.After });
         });
         admin.MapPost("/reset", async (HttpContext context, MarketLoop market) =>
         {

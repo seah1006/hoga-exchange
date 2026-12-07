@@ -1,5 +1,5 @@
 import { HubConnectionBuilder } from '@microsoft/signalr'
-import type { DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 import type { MarketConnection, MemberSource } from './marketSource'
 import { readAdminKey } from './adminKey'
 
@@ -212,7 +212,7 @@ export class ServerMarketSource implements MemberSource {
   getExperimentSummary() { return this.request<ExperimentSummary>('/api/experiments/summary') }
   getExperiment(id: string) { return this.lookup<Experiment>(`/api/experiments/${encodeURIComponent(id)}`) }
   runScenario(name: Scenario) { return this.mutate<{ ok: boolean }>('/api/admin/scenario', { method: 'POST', body: { name }, admin: true }) }
-  crash() { return this.mutate<{ ok: boolean }>('/api/admin/crash', { method: 'POST', admin: true }) }
+  crash() { return this.mutate<CrashResult>('/api/admin/crash', { method: 'POST', admin: true }) }
   async getDemo(): Promise<DemoState | null> {
     const pending = this.csrf ?? this.refreshCsrf()
     try { return await this.request<DemoState>('/api/admin/demo', { admin: true, token: await pending }) }

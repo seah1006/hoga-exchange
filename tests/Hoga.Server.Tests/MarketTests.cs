@@ -480,7 +480,15 @@ public sealed partial class MarketTests
             .Any(o => o.AccountId == "bot:MarketMaker"));
         var before = await Get(client, "/api/state/hash");
         using var crash = await Admin(client, app.Key, "crash");
-        Assert.True((await Json(crash)).GetProperty("ok").GetBoolean());
+        var crashBody = await Json(crash);
+        Assert.True(crashBody.GetProperty("ok").GetBoolean());
+        // v0.7.1: the response carries hashes measured inside the loop at one sequence, so live trading cannot make them incomparable.
+        var crashBefore = crashBody.GetProperty("before");
+        var crashAfter = crashBody.GetProperty("after");
+        Assert.Equal(crashBody.GetProperty("seq").GetInt64(), crashBefore.GetProperty("seq").GetInt64());
+        Assert.Equal(crashBefore.GetProperty("seq").GetInt64(), crashAfter.GetProperty("seq").GetInt64());
+        Assert.Equal(crashBefore.GetProperty("stateHash").GetString(), crashAfter.GetProperty("stateHash").GetString());
+        Assert.Equal(crashBefore.GetProperty("ledgerHash").GetString(), crashAfter.GetProperty("ledgerHash").GetString());
         AssertHash(before, await Get(client, "/api/state/hash"));
         app.Clock.AddMilliseconds(1000);
         await WaitUntil(() => JournalReader.Read(app.JournalPath).Commands.Any(c =>
