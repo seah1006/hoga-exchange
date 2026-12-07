@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory, ParameterSetName='Deploy')][string]$Key,
     [Parameter(Mandatory, ParameterSetName='Build')][switch]$BuildOnly,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RemoteDir = 'hoga',
-    [Parameter(Mandatory, ParameterSetName='Deploy')][uri]$HealthUrl,
+    [Parameter(ParameterSetName='Deploy')][uri]$HealthUrl,
+    [Parameter(ParameterSetName='Deploy')][switch]$StageOnly,
     [switch]$AllowDirty,
     [string]$Dotnet = 'dotnet'
 )
@@ -17,7 +18,7 @@ if (!$BuildOnly) {
     if ($Server -notmatch '^[A-Za-z0-9_-]+@[A-Za-z0-9.-]+$') { throw 'Server must be user@host.' }
     if (!(Test-Path -LiteralPath $Key -PathType Leaf)) { throw 'SSH identity file not found.' }
     $Key = (Resolve-Path -LiteralPath $Key).Path
-    if ($HealthUrl.Scheme -ne 'https') { throw 'The public health check requires HTTPS.' }
+    if (!$StageOnly -and ($null -eq $HealthUrl -or $HealthUrl.Scheme -ne 'https')) { throw 'The public health check requires -HealthUrl with HTTPS.' }
 }
 $repo = Split-Path $PSScriptRoot
 Push-Location $repo
@@ -66,6 +67,12 @@ try {
         $remote = "~/$RemoteDir/releases/$release"
         Run { ssh -o BatchMode=yes -i $Key $Server "set -eu; test -f ~/$RemoteDir/.env; mkdir -p $remote" }
         Run { scp -o BatchMode=yes -i $Key $archive "$PSScriptRoot/$file" "${Server}:$remote/" }
+        if ($StageOnly) {
+            Run { scp -o BatchMode=yes -i $Key "$PSScriptRoot/migrate_v1_to_service.sh" "${Server}:$remote/" }
+            Run { ssh -o BatchMode=yes -i $Key $Server "set -eu; cd ~/$RemoteDir; docker load -i releases/$release/image.tar; rm releases/$release/image.tar" }
+            Write-Output "Staged (not started): $image"
+            return
+        }
         # The server .env is read by Compose only. Never echo rendered config or inspect container env.
         Run { ssh -o BatchMode=yes -i $Key $Server "set -eu; cd ~/$RemoteDir; chmod 600 .env; docker load -i releases/$release/image.tar; rm releases/$release/image.tar; HOGA_IMAGE=$image docker compose --env-file .env -p hoga -f releases/$release/$file up -d --wait --wait-timeout 120" }
         for ($i = 0; $i -lt 12; $i++) {
