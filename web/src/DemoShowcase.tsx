@@ -21,7 +21,7 @@ export function DemoShowcase({ source, state, closeTools, update, go }: {
   const running = useRef(false)
   const [error, setError] = useState('')
   const [notes, setNotes] = useState<Record<number, string>>({})
-  const [hashes, setHashes] = useState<{ before: StateHash; after: StateHash }>()
+  const [hashes, setHashes] = useState<{ before: Pick<StateHash, 'seq' | 'stateHash' | 'ledgerHash'>; after: Pick<StateHash, 'seq' | 'stateHash' | 'ledgerHash'> }>()
   const [backup, setBackup] = useState<{ name: string; bytes: number }[]>([])
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -52,7 +52,8 @@ export function DemoShowcase({ source, state, closeTools, update, go }: {
   return <section className="demo-showcase" aria-label="시연 단계">
     <div className="panel demo-toolbar"><h2>발표 시연</h2>
     {ready && state ? <><div className="row"><strong>현재 {state.speed}배속</strong>{state.allowedSpeeds.map((speed) =>
-      <button key={speed} disabled={busy} aria-pressed={state.speed === speed} onClick={() => void action(async () => update(await source.setDemoSpeed!(speed)))}>{speed}배속</button>)}</div>
+      <button key={speed} disabled={busy} aria-pressed={state.speed === speed} onClick={() => void action(async () => update(await source.setDemoSpeed!(speed)))}>{speed}배속</button>)}
+      {state.autoRevertAtUtc && <small>자동 해제 {new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul' }).format(new Date(state.autoRevertAtUtc))}</small>}</div>
       <div className="row"><strong>가상 참가자 {state.participants.count}명</strong>
         {button(state.participants.enabled ? '가상 참가자 끄기' : '가상 참가자 켜기', async () => update(await source.setDemoParticipants!(!state.participants.enabled)))}</div></>
       : !error && <p role="status">시연 설정 확인 중</p>}
@@ -82,7 +83,7 @@ export function DemoShowcase({ source, state, closeTools, update, go }: {
           if (!result.ok) { note(6, '복구에 실패했습니다.'); return }
           // 서버가 처리 루프 안 같은 순번에서 잰 전후 해시를 주면 그것을 쓴다(거래 중에도 비교 가능).
           if (result.before && result.after) {
-            setHashes({ before: { ...result.before, restoredFromJournal: false }, after: { ...result.after, restoredFromJournal: true } })
+            setHashes({ before: result.before, after: result.after })
             return
           }
           const after = await source.getStateHash()

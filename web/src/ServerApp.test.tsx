@@ -310,20 +310,21 @@ test('시연 탭은 관리자 전용이며 일반 화면의 배속은 SignalR로
   const { emit, fetcher } = setup()
   await screen.findByText(members.profile.nickname)
   expect(screen.queryByRole('button', { name: '시연' })).toBeNull()
-  emit('demoState', { speed: 30, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 } })
+  emit('demoState', { speed: 30, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 }, autoRevertAtUtc: '2026-12-07T04:05:00Z' })
   expect(screen.getByText('30배속')).toBeDefined()
   expect(fetcher).not.toHaveBeenCalled()
 })
 
 test('시연 설정, 주문 예시, 복구 비교, 백업과 확인 후 초기화를 처리한다', async () => {
   const { fetcher, book, showBook } = setup(true)
-  const demo = { speed: 1, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 } }
+  const demo = { speed: 1, allowedSpeeds: [1, 10, 30], participants: { enabled: false, count: 0 }, autoRevertAtUtc: null }
+  const autoRevertAtUtc = '2026-12-07T04:05:00Z'
   const hash = { seq: 5, stateHash: 'market-hash', ledgerHash: 'ledger-hash', restoredFromJournal: false }
   fetcher.mockImplementation(async (input, init) => {
     switch (String(input)) {
       case '/api/admin/demo': return Response.json(demo)
-      case '/api/admin/demo/speed': return Response.json({ ...demo, speed: JSON.parse(String(init?.body)).speed })
-      case '/api/admin/demo/participants': return Response.json({ ...demo, speed: 30, participants: { enabled: true, count: 8 } })
+      case '/api/admin/demo/speed': return Response.json({ ...demo, speed: JSON.parse(String(init?.body)).speed, autoRevertAtUtc })
+      case '/api/admin/demo/participants': return Response.json({ ...demo, speed: 30, autoRevertAtUtc, participants: { enabled: true, count: 8 } })
       case '/api/state/hash': return Response.json(hash)
       case '/api/admin/backup': return Response.json({ ok: true, completedAtUtc: '2026-12-07T00:00:00Z', files: [{ name: 'backup.zip', bytes: 512 }] })
       // v0.7.1: the server reports both hashes at one loop sequence; /api/state/hash may already be past it.
@@ -336,6 +337,7 @@ test('시연 설정, 주문 예시, 복구 비교, 백업과 확인 후 초기�
   await screen.findByText('현재 1배속')
   fireEvent.click(screen.getByRole('button', { name: '30배속' }))
   await screen.findByText('현재 30배속')
+  await screen.findByText('자동 해제 13:05')
   fireEvent.click(screen.getByRole('button', { name: '가상 참가자 켜기' }))
   await screen.findByText('가상 참가자 8명')
   fireEvent.click(screen.getByRole('button', { name: '주문창에 채우기' }))

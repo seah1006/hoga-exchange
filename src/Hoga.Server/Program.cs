@@ -17,7 +17,7 @@ builder.Services.AddOptions<MarketOptions>().BindConfiguration("Market")
     .Validate(o => o.Speed is >= 1 and <= 1000 && o.RequestTimeoutMs > 0 && o.BasePrice > 0 &&
         o.BotIntensity is >= 0 and <= 1 && (string.IsNullOrEmpty(o.DailyResetLocalTime) ||
             MarketOptions.TryParseResetTime(o.DailyResetLocalTime, out _)) &&
-        o.DemoParticipantCount is >= 1 and <= 32 && o.MaxOrderQuantity is >= 1 and <= 1_000_000_000 && !string.IsNullOrWhiteSpace(o.JournalPath), "시장 설정이 올바르지 않습니다.").ValidateOnStart();
+        o.DemoAutoRevertMinutes > 0 && o.DemoParticipantCount is >= 1 and <= 32 && o.MaxOrderQuantity is >= 1 and <= 1_000_000_000 && !string.IsNullOrWhiteSpace(o.JournalPath), "시장 설정이 올바르지 않습니다.").ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSignalR().AddHubOptions<MarketHub>(o => o.AddFilter<ConnectionMetrics>());
 builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>((options, config) =>

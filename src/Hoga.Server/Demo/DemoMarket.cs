@@ -7,14 +7,16 @@ using Microsoft.EntityFrameworkCore;
 namespace Hoga.Server;
 
 internal sealed record DemoParticipants(bool Enabled, int Count);
-internal sealed record DemoStateView(int Speed, int[] AllowedSpeeds, DemoParticipants Participants)
+internal sealed record DemoStateView(int Speed, int[] AllowedSpeeds, DemoParticipants Participants, DateTimeOffset? AutoRevertAtUtc)
 {
     internal static readonly int[] Speeds = [1, 10, 30]; // 임의 지정
 }
 
 internal sealed partial class MarketLoop : IOpsDemoState
 {
-    private DemoStateView _demoState = new(configuration.Value.Speed, DemoStateView.Speeds, new(false, 0));
+    private DemoStateView _demoState = new(configuration.Value.Speed, DemoStateView.Speeds, new(false, 0), null);
+    private long _demoActivatedAt;
+    private TimeSpan DemoDuration => TimeSpan.FromMinutes(configuration.Value.DemoAutoRevertMinutes);
     internal DemoStateView DemoState => Volatile.Read(ref _demoState);
     (int Speed, int Participants) IOpsDemoState.Read()
     {
@@ -32,22 +34,27 @@ internal sealed partial class MarketLoop : IOpsDemoState
 
     internal Task<DemoStateView> SetSpeed(int speed, CancellationToken ct) => Invoke(async () =>
     {
-        if (speed == DemoState.Speed) return DemoState;
-        var stamp = time.GetTimestamp();
-        _timeAtStart = LogicalAt(stamp);
-        _timeOrigin = stamp;
-        Volatile.Write(ref _demoState, DemoState with { Speed = speed });
+        UpdateDemoDeadline(ChangeSpeed(speed));
         await Broadcast("demoState", DemoState);
         return DemoState;
     }, ct);
 
+    private DemoStateView ChangeSpeed(int speed)
+    {
+        if (speed == DemoState.Speed) return DemoState;
+        var stamp = time.GetTimestamp();
+        _timeAtStart = LogicalAt(stamp);
+        _timeOrigin = stamp;
+        AlignBotTick(_timeAtStart);
+        return DemoState with { Speed = speed };
+    }
+
     internal Task<DemoStateView> SetParticipants(bool enabled, CancellationToken ct) => Invoke(async () =>
     {
-        if (enabled && DemoState.Participants.Enabled) return DemoState;
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
-        if (enabled)
+        if (enabled && !DemoState.Participants.Enabled)
         {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
             var existing = await db.Users.Where(u => u.IsDemo).Select(u => u.Id).ToHashSetAsync(_stopping);
             var ids = Enumerable.Range(1, configuration.Value.DemoParticipantCount)
                 .Select(n => ParticipantPrefix + n.ToString("D2", CultureInfo.InvariantCulture)).ToArray();
@@ -62,18 +69,39 @@ internal sealed partial class MarketLoop : IOpsDemoState
             _participants = ids;
             ResetParticipantSchedule(LogicalNow());
         }
-        else
-        {
-            foreach (var id in await db.Users.Where(u => u.IsDemo).OrderBy(u => u.Id).Select(u => u.Id).ToArrayAsync(_stopping))
-                foreach (var order in _ledger.OpenOrders(id).ToArray())
-                    await CancelBot(order, LogicalNow());
-            _participants = [];
-            RefreshRanking(time.GetUtcNow());
-        }
-        Volatile.Write(ref _demoState, DemoState with { Participants = new(enabled, _participants.Length) });
+        else if (!enabled) await DisableParticipants();
+        UpdateDemoDeadline(DemoState with { Participants = new(enabled, _participants.Length) });
         await Broadcast("demoState", DemoState);
         return DemoState;
     }, ct);
+
+    private void UpdateDemoDeadline(DemoStateView state)
+    {
+        _demoActivatedAt = time.GetTimestamp();
+        var deadline = state.Speed != 1 || state.Participants.Enabled ? time.GetUtcNow() + DemoDuration : (DateTimeOffset?)null;
+        Volatile.Write(ref _demoState, state with { AutoRevertAtUtc = deadline });
+    }
+
+    private async Task AutoRevertDemoIfDue()
+    {
+        if (DemoState.AutoRevertAtUtc is null || time.GetElapsedTime(_demoActivatedAt) < DemoDuration) return;
+        await DisableParticipants();
+        UpdateDemoDeadline(ChangeSpeed(1) with { Participants = new(false, 0) });
+        await Broadcast("demoState", DemoState);
+    }
+
+    private async Task DisableParticipants()
+    {
+        await CancelParticipantOrders();
+        _participants = [];
+        RefreshRanking(time.GetUtcNow());
+    }
+
+    private async Task CancelParticipantOrders()
+    {
+        foreach (var order in _ledger.OpenOrdersWhere(IsDemoOwner).ToArray())
+            await CancelBot(order, LogicalNow());
+    }
 
     private void ResetParticipantSchedule(long logicalTime)
     {
