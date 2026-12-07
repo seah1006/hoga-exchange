@@ -74,11 +74,17 @@ export function DemoShowcase({ source, state, closeTools, update, go }: {
         <button onClick={() => { note(5, '내 계좌로 이동했습니다.'); go('account') }}>내 계좌 보기</button>
         <button onClick={() => { note(5, '랭킹으로 이동했습니다.'); go('ranking') }}>라운드 랭킹 보기</button>
       </Step>
-      <Step number={6} title="강제 종료와 복구" detail="프로세스를 종료하지 않고 시장 상태를 버린 뒤 저널로 복원합니다. 두 조회의 저널 순번이 같을 때만 해시를 비교합니다." result={notes[6]}>
+      <Step number={6} title="강제 종료와 복구" detail="프로세스를 종료하지 않고 시장 상태를 버린 뒤 저널로 복원합니다. 같은 저널 순번에서 잰 복구 전후 상태·원장 해시를 비교합니다." result={notes[6]}>
         {button('강제 종료 모의 실행', async () => {
           setHashes(undefined)
           const before = await source.getStateHash()
-          if (!(await source.crash()).ok) { note(6, '복구에 실패했습니다.'); return }
+          const result = await source.crash()
+          if (!result.ok) { note(6, '복구에 실패했습니다.'); return }
+          // 서버가 처리 루프 안 같은 순번에서 잰 전후 해시를 주면 그것을 쓴다(거래 중에도 비교 가능).
+          if (result.before && result.after) {
+            setHashes({ before: { ...result.before, restoredFromJournal: false }, after: { ...result.after, restoredFromJournal: true } })
+            return
+          }
           const after = await source.getStateHash()
           setHashes({ before, after })
         }, 6)}

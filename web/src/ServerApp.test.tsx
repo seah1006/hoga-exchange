@@ -326,6 +326,8 @@ test('시연 설정, 주문 예시, 복구 비교, 백업과 확인 후 초기�
       case '/api/admin/demo/participants': return Response.json({ ...demo, speed: 30, participants: { enabled: true, count: 8 } })
       case '/api/state/hash': return Response.json(hash)
       case '/api/admin/backup': return Response.json({ ok: true, completedAtUtc: '2026-12-07T00:00:00Z', files: [{ name: 'backup.zip', bytes: 512 }] })
+      // v0.7.1: the server reports both hashes at one loop sequence; /api/state/hash may already be past it.
+      case '/api/admin/crash': return Response.json({ ok: true, seq: 445, before: { seq: 445, stateHash: 'loop-state', ledgerHash: 'loop-ledger' }, after: { seq: 445, stateHash: 'loop-state', ledgerHash: 'loop-ledger' } })
       default: return Response.json({ ok: true })
     }
   })
@@ -344,7 +346,8 @@ test('시연 설정, 주문 예시, 복구 비교, 백업과 확인 후 초기�
   fireEvent.click(screen.getByRole('button', { name: '시연' }))
   fireEvent.click(screen.getByRole('button', { name: '강제 종료 모의 실행' }))
   const table = await screen.findByRole('table', { name: '복구 전후 비교' })
-  expect(within(table).getAllByText('ledger-hash')).toHaveLength(2)
+  expect(within(table).getAllByText('loop-ledger')).toHaveLength(2)
+  expect(within(table).getAllByText('445')).toHaveLength(2)
   expect(screen.getByText('상태·원장 해시 모두 일치')).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: '즉시 백업 실행' }))
   await screen.findByText('backup.zip (512 B)')

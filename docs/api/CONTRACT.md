@@ -1,6 +1,7 @@
 # 서버-화면 계약 (CONTRACT) v0.5
 
 변경 이력:
+- v0.7.1 (2026-12-07, 집 PC) `POST /api/admin/crash` 응답에 처리 루프 안 같은 순번에서 잰 복구 전후 해시 추가: `{ "ok": true, "seq": 445, "before": { "seq", "stateHash", "ledgerHash" }, "after": { ... } }`. 기존 `ok`는 그대로(추가만).
 - v0.7 (2026-12-04, 집 PC, dev/service) 시연 모드(배속 전환, 가상 참가자, 즉시 백업)와 운영 요약 API, 관리자 전용 (TASK-018, TASK-019). v0.6은 학교 PC TASK-015(멱등 키) 몫.
 - v0.5 통합 정정 (2026-11-26) 상태 해시에 `ledgerHash` 추가, 계좌 예시 및 주문 상태·관리자 인증 응답 명시.
 - v0.5.1 (2026-11-26, dev/service) 로그인 실패 응답 통일(`LockedOut` 제거), 로그인·탈퇴 시도 제한 429 (REVIEW-8).
