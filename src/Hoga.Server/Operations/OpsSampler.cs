@@ -1,16 +1,11 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+
 
 namespace Hoga.Server.Operations;
 
 internal interface IOpsDemoState
 {
     (int Speed, int Participants) Read();
-}
-
-internal sealed class ConfiguredOpsDemoState(IOptions<MarketOptions> options) : IOpsDemoState
-{
-    public (int Speed, int Participants) Read() => (options.Value.Speed, 0);
 }
 
 internal sealed record OpsMarket(long Seq, string StateHash, string LedgerHash, string Round, long JournalBytes,

@@ -84,7 +84,7 @@ export function AccountPanel({ account, lastPrice, error, retry }: { account?: A
   return <section className="panel" aria-label="내 계좌"><h2>내 계좌</h2>
     {error && <p className="error" role="alert">{error} <button onClick={retry}>다시 시도</button></p>}
     {!account && !error && <p role="status">계좌 불러오는 중</p>}
-    {account && metrics && <><p className="muted">라운드 {account.round}</p><dl className="account-values">
+    {account && metrics && <><p className="muted">라운드 {account.round}{account.isDemo && <small> (시연 참가자)</small>}</p><dl className="account-values">
       <dt>주문 가능 현금</dt><dd>{formatPrice(account.cash)}</dd><dt>묶인 현금</dt><dd>{formatPrice(account.cashOnHold)}</dd>
       <dt>매도 가능 주식</dt><dd>{formatQuantity(account.shares)}</dd><dt>묶인 주식</dt><dd>{formatQuantity(account.sharesOnHold)}</dd>
       <dt>평가액</dt><dd>{formatPrice(metrics.valuation)}</dd><dt>평가 손익</dt><dd>{metrics.pnl > 0 ? '+' : ''}{formatPrice(metrics.pnl)}</dd>
@@ -130,7 +130,7 @@ export function RankingPanel({ source, reset }: { source: MemberSource; reset: n
     {data === null && <p>해당 라운드가 없습니다.</p>}
     {data && <><p className="muted">{data.round} · 갱신 {rankingTime.format(new Date(data.updatedAtUtc))} (한국시간)</p>
       {data.me && <p className="ranking-me">내 순위 {data.me.rank}위 · {formatReturn(data.me.returnBp)} · {formatPrice(data.me.valuation)}</p>}
-      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th></tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td></tr>)}</tbody></table>}
+      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th></tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.isDemo && <small> (시연 참가자)</small>}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td></tr>)}</tbody></table>}
     </>}
   </section>
 }

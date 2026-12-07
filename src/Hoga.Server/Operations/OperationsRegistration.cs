@@ -33,7 +33,6 @@ internal static class OperationsRegistration
             });
         }
         builder.Services.AddSingleton<MarketMetrics>();
-        builder.Services.Configure<HubOptions<MarketHub>>(o => o.AddFilter<ConnectionMetrics>());
         builder.Services.AddSingleton<ISqliteSnapshot, OnlineSqliteSnapshot>();
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddSingleton<IRoundBackupTrigger>(sp => sp.GetRequiredService<BackupService>());

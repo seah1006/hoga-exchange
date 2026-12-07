@@ -5,7 +5,7 @@ using Hoga.Engine;
 namespace Hoga.Server;
 
 internal sealed record AccountSnapshot(string Round, long Cash, long CashOnHold, long Shares, long SharesOnHold,
-    long InitialValuation, long LastPrice, long Valuation, long Pnl, long ReturnBp);
+    long InitialValuation, long LastPrice, long Valuation, long Pnl, long ReturnBp, bool IsDemo = false);
 internal sealed record AccountOrder(string OrderId, string Side, long Price, long Quantity, long FilledQuantity,
     long RemainingQuantity, string Status, long CreatedAtMs);
 internal sealed record AccountTrade(string OrderId, string Side, long Price, long Quantity, long LogicalTimeMs);

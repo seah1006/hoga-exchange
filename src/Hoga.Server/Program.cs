@@ -7,6 +7,8 @@ using static Hoga.Server.Operations.OperationsRegistration;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
+using System.Security.Claims;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,9 +17,9 @@ builder.Services.AddOptions<MarketOptions>().BindConfiguration("Market")
     .Validate(o => o.Speed is >= 1 and <= 1000 && o.RequestTimeoutMs > 0 && o.BasePrice > 0 &&
         o.BotIntensity is >= 0 and <= 1 && (string.IsNullOrEmpty(o.DailyResetLocalTime) ||
             MarketOptions.TryParseResetTime(o.DailyResetLocalTime, out _)) &&
-        o.MaxOrderQuantity is >= 1 and <= 1_000_000_000 && !string.IsNullOrWhiteSpace(o.JournalPath), "시장 설정이 올바르지 않습니다.").ValidateOnStart();
+        o.DemoParticipantCount is >= 1 and <= 32 && o.MaxOrderQuantity is >= 1 and <= 1_000_000_000 && !string.IsNullOrWhiteSpace(o.JournalPath), "시장 설정이 올바르지 않습니다.").ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSignalR();
+builder.Services.AddSignalR().AddHubOptions<MarketHub>(o => o.AddFilter<ConnectionMetrics>());
 builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>((options, config) =>
 {
     options.KnownIPNetworks.Clear();
@@ -40,7 +42,11 @@ builder.Services.AddRateLimiter(options =>
         new { error = "TooManyRequests" }, ct));
     options.AddPolicy("orders", context => PerIp(context, TimeSpan.FromSeconds(1),
         context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Market:OrdersPerSecond", 20))); // 임의 지정
-    options.AddPolicy("admin", context => PerIp(context, TimeSpan.FromMinutes(1), 10)); // 임의 지정
+    options.AddPolicy("admin", context => context.User.IsInRole(Members.Admin) &&
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } id
+        ? RateLimitPartition.GetFixedWindowLimiter("admin:" + id, _ => new()
+            { Window = TimeSpan.FromMinutes(1), PermitLimit = 60, QueueLimit = 0 }) // 임의 지정
+        : PerIp(context, TimeSpan.FromMinutes(1), 10)); // 기존 키·익명 정책 (임의 지정)
 });
 builder.Services.AddSingleton(new ExperimentSummaryFile(Path.Combine(AppContext.BaseDirectory, "summary.json")));
 builder.Services.AddSingleton(services => new ExperimentCache(
@@ -94,8 +100,8 @@ app.Use(async (context, next) =>
         throw;
     }
 });
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapOperations();
 app.MapOpsDashboard();
@@ -136,6 +142,7 @@ app.MapGet("/healthz", async Task<IResult> (MarketLoop market, CancellationToken
 });
 
 app.MapMarketWrites();
+app.MapDemo();
 app.MapMembers();
 app.MapAccounts();
 app.MapGet("/api/state/hash", async (MarketLoop market, CancellationToken abort) => Results.Ok(await market.Hash(abort)));

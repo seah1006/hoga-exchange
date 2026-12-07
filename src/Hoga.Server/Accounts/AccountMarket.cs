@@ -70,7 +70,7 @@ internal sealed partial class MarketLoop
         var reset = MarketOptions.TryParseResetTime(configuration.Value.DailyResetLocalTime, out var clock) ? clock : new TimeOnly(5, 0);
         return local.Date.AddDays(local.TimeOfDay < reset.ToTimeSpan() ? -1 : 0).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
-    private AccountSnapshot AccountView(string id) => _ledger.Snapshot(id, _round, _engine.DynamicReferencePrice);
+    private AccountSnapshot AccountView(string id) => _ledger.Snapshot(id, _round, _engine.DynamicReferencePrice) with { IsDemo = IsDemoOwner(id) };
     internal Task<AccountSnapshot> Account(string id, CancellationToken ct) => Read(() => AccountView(id), ct);
     internal Task<AccountOrder[]> MemberOrders(string id, CancellationToken ct) => Read(() => _ledger.Orders(id, _projection.Vi is not null), ct);
     internal Task<AccountTrade[]> MemberTrades(string id, CancellationToken ct) => Read(() => _ledger.Trades(id), ct);

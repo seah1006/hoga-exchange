@@ -1,11 +1,11 @@
 import { HubConnectionBuilder } from '@microsoft/signalr'
-import type { Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 import type { MarketConnection, MemberSource } from './marketSource'
 import { readAdminKey } from './adminKey'
 
 // SignalR 자동 재연결은 첫 접속 실패나 재시도 소진 이후의 접속을 다루지 않는다.
 const restartDelayMs = 5_000
-const events = ['bookSnapshot', 'trade', 'candle', 'viEvent', 'marketReset', 'accountUpdate'] as const
+const events = ['bookSnapshot', 'trade', 'candle', 'viEvent', 'marketReset', 'accountUpdate', 'demoState'] as const
 
 export interface MarketHub {
   on<K extends keyof Messages>(name: K, handler: (data: Messages[K]) => void): void
@@ -213,5 +213,18 @@ export class ServerMarketSource implements MemberSource {
   getExperiment(id: string) { return this.lookup<Experiment>(`/api/experiments/${encodeURIComponent(id)}`) }
   runScenario(name: Scenario) { return this.mutate<{ ok: boolean }>('/api/admin/scenario', { method: 'POST', body: { name }, admin: true }) }
   crash() { return this.mutate<{ ok: boolean }>('/api/admin/crash', { method: 'POST', admin: true }) }
+  async getDemo(): Promise<DemoState | null> {
+    const pending = this.csrf ?? this.refreshCsrf()
+    try { return await this.request<DemoState>('/api/admin/demo', { admin: true, token: await pending }) }
+    catch (error) {
+      if (error instanceof MarketApiError && error.status === 404) return null
+      if (!(error instanceof MarketApiError) || error.code !== 'BadCsrfToken') throw error
+      return this.request<DemoState>('/api/admin/demo', { admin: true, token: await this.refreshCsrf() })
+    }
+  }
+  setDemoSpeed(speed: number) { return this.mutate<DemoState>('/api/admin/demo/speed', { method: 'POST', body: { speed }, admin: true }) }
+  setDemoParticipants(enabled: boolean) { return this.mutate<DemoState>('/api/admin/demo/participants', { method: 'POST', body: { enabled }, admin: true }) }
+  backupDemo() { return this.mutate<DemoBackup>('/api/admin/backup', { method: 'POST', admin: true }) }
+  resetDemo() { return this.mutate<{ ok: boolean }>('/api/admin/reset', { method: 'POST', admin: true }) }
   getStateHash() { return this.request<StateHash>('/api/state/hash') }
 }
