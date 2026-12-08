@@ -1,5 +1,5 @@
 import { HubConnectionBuilder } from '@microsoft/signalr'
-import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Season, MySummary, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Season, MySummary, MyAchievement, MyRound, MySeason, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 import type { MarketConnection, MemberSource } from './marketSource'
 import { readAdminKey } from './adminKey'
 
@@ -207,6 +207,9 @@ export class ServerMarketSource implements MemberSource {
   getRankingRounds() { return this.request<string[]>('/api/ranking/rounds') }
   getSeason(season?: string) { return this.lookup<Season>(`/api/seasons/${season ? encodeURIComponent(season) : 'current'}`) }
   getSeasons() { return this.request<string[]>('/api/seasons') }
+  getMyAchievements() { return this.request<MyAchievement[]>('/api/me/achievements') }
+  getMyRounds() { return this.request<MyRound[]>('/api/me/rounds') }
+  getMySeasons() { return this.request<MySeason[]>('/api/me/seasons') }
   async getMySummary() {
     try { return await this.request<MySummary>('/api/me/summary') }
     catch (error) { if (error instanceof MarketApiError && error.status === 401) return null; throw error }

@@ -1,4 +1,4 @@
-import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Season, MySummary, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Season, MySummary, MyAchievement, MyRound, MySeason, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 
 export type MarketConnection = 'connecting' | 'syncing' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -34,5 +34,8 @@ export interface MemberSource extends MarketSource {
   getRankingRounds(): Promise<string[]>
   getSeason?(season?: string): Promise<Season | null>
   getSeasons?(): Promise<string[]>
+  getMyAchievements?(): Promise<MyAchievement[]>
+  getMyRounds?(): Promise<MyRound[]>
+  getMySeasons?(): Promise<MySeason[]>
   getMySummary?(): Promise<MySummary | null>
 }

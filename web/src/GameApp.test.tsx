@@ -24,7 +24,7 @@ test('호가전쟁 브랜딩, 탭 순서와 관리자 메뉴 위치가 맞다', 
   expect(screen.getByText('주식 투자 경쟁 게임 · 서버 데이터')).toBeDefined()
   const badge = await screen.findByText('우량주')
   expect(badge.closest('summary')?.textContent).toBe('목 관리자 우량주')
-  expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual(['시장 화면', '라운드 순위', '시즌', '규칙 연구소', '운영', '시연'])
+  expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual(['시장 화면', '라운드 순위', '시즌', '내 기록', '규칙 연구소', '운영', '시연'])
   expect(nav.getByRole('button', { name: '시장 화면', pressed: true })).toBeDefined()
   fireEvent.click(nav.getByRole('button', { name: '시즌' }))
   expect(nav.getByRole('button', { name: '시즌', pressed: true })).toBeDefined()

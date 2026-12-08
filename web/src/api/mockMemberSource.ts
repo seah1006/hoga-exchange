@@ -1,4 +1,4 @@
-import type { Account, AccountOrder, AccountTrade, Login, MarketMessage, OrderRequest, OrderResponse, Profile, Ranking, Registration, Season, MySummary } from './contract'
+import type { Account, AccountOrder, AccountTrade, Login, MarketMessage, OrderRequest, OrderResponse, Profile, Ranking, Registration, Season, MySummary, MyAchievement, MyRound, MySeason } from './contract'
 import type { MemberSource } from './marketSource'
 import { MockMarketSource } from './mockMarketSource'
 import { MarketApiError } from './serverMarketSource'
@@ -163,10 +163,24 @@ export class MockMemberSource extends MockMarketSource implements MemberSource {
       updatedAtUtc: this.updatedAt, entries, me: current && this.user ? { rank: 2, points: 42, rounds: 1, bestRound: 42, tier: 'coin', nextTierAt: 50 } : null }
   }
   async getSeasons() { return ['2026-W47'] }
+  // 목 전용 개인 기록 예시 (임의 지정).
+  async getMyAchievements(): Promise<MyAchievement[]> {
+    this.requireUser()
+    return [{ code: 'firstFill', round: '2026-11-25', achievedAtUtc: this.updatedAt }]
+  }
+  async getMyRounds(): Promise<MyRound[]> {
+    this.requireUser()
+    return [{ round: '2026-11-25', rank: 2, returnBp: 240, roundPoints: 32, rankBonus: 10, tradeCount: 3 },
+      { round: '2026-11-24', rank: 5, returnBp: -185, roundPoints: 16, rankBonus: 0, tradeCount: 1 }]
+  }
+  async getMySeasons(): Promise<MySeason[]> {
+    this.requireUser()
+    return [{ season: '2026-W47', rank: 3, points: 84, tier: 'small' }]
+  }
   async getMySummary(): Promise<MySummary | null> {
     if (!this.user) return null
     return { season: '2026-W48', tier: 'coin', seasonPoints: 42, seasonRank: 2, nextTierAt: 50,
-      lastRound: { round: '2026-11-25', rank: 2, returnBp: 240, roundPoints: 32, rankBonus: 10, tierBefore: 'coin', tierAfter: 'coin' } }
+      lastRound: { round: '2026-11-25', rank: 2, returnBp: 240, roundPoints: 32, rankBonus: 10, tierBefore: 'coin', tierAfter: 'coin', newAchievements: ['firstFill'] } }
   }
   resetRound(round: string, atUtc: string) {
     this.archives.set(this.round, { entries: this.standings(), updatedAt: atUtc })

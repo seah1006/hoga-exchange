@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { LastRound } from './api/contract'
 import { formatReturn } from './Members'
+import { achievementName } from './achievements'
 import { tierName } from './tiers'
 import './Season.css'
 
@@ -30,5 +31,6 @@ function RoundResult({ userId, result }: { userId: string; result: LastRound }) 
     <p>{round} · {rank}위 · 수익률 {formatReturn(returnBp)}</p>
     <p>라운드 점수 {roundPoints + rankBonus}점{rankBonus > 0 && ` (보너스 +${rankBonus})`}</p>
     <p>등급 {tierName(tierBefore)}{tierBefore === tierAfter ? ' 유지' : ` → ${tierName(tierAfter)}`}</p>
+    {!!result.newAchievements?.length && <p>새 업적: {result.newAchievements.map(achievementName).join(', ')}</p>}
   </section>
 }

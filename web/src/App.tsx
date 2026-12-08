@@ -12,6 +12,7 @@ import { AuthDialog, Privacy, RankingPanel, authError, roundNotice } from './Mem
 import type { AuthMode } from './Members'
 import { formatPrice, formatTime } from './format'
 import { Season } from './Season'
+import { MyRecord } from './MyRecord'
 import { LastRoundCard } from './LastRoundCard'
 import { formatRoundRemaining, roundRemainingMs } from './roundClock'
 import { tierName } from './tiers'
@@ -35,13 +36,14 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const nextTradeReceipt = useRef(0)
   const [resetCount, setResetCount] = useState(0)
   const [price, setPrice] = useState('')
-  const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'season' | 'privacy' | 'ops' | 'demo'>('market')
+  const [selectedView, setView] = useState<'market' | 'comparison' | 'ranking' | 'season' | 'record' | 'privacy' | 'ops' | 'demo'>('market')
   const [demo, setDemo] = useState<DemoState>()
   const [demoOpened, setDemoOpened] = useState(false)
   const [demoUnavailable, setDemoUnavailable] = useState(false)
   const [orderExample, setOrderExample] = useState(0)
   const closeDemo = useCallback(() => { setDemoUnavailable(true); setDemoOpened(false) }, [])
   const [user, setUser] = useState<User | null>()
+  const view = selectedView === 'record' && !user ? 'market' : selectedView
   const [summaryState, setSummaryState] = useState<{ user: User; source: MemberSource; data: MySummary | null }>()
   const summary = user && summaryState?.user === user && summaryState.source === source ? summaryState.data : null
   const [roundChange, setRoundChange] = useState(0)
@@ -93,6 +95,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   function changed(next: User | null) {
     sessionVersion.current++
     if (profileMenu.current) profileMenu.current.open = false
+    if (!next) setView((current) => current === 'record' ? 'market' : current)
     if (!next?.isAdmin) {
       setView((current) => current === 'ops' || current === 'demo' ? 'market' : current)
       setDemoOpened(false); setDemoUnavailable(false)
@@ -151,7 +154,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   }
   return <main>
     <header><div><span className="eyebrow">주식 투자 경쟁 게임 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가전쟁</h1></div>
-      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>라운드 순위</button><button aria-pressed={view === 'season'} onClick={() => setView('season')}>시즌</button><button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>규칙 연구소</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}>시연</button>}</nav>
+      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>라운드 순위</button><button aria-pressed={view === 'season'} onClick={() => setView('season')}>시즌</button>{user && <button aria-pressed={view === 'record'} onClick={() => setView('record')}>내 기록</button>}<button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>규칙 연구소</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}>시연</button>}</nav>
       <div className="row header-member">{server ? <span className="badge" role="status">{connectionLabels[connection]}</span> : <span className="badge">{speed}배속</span>}{server && demo && <span className="badge">{demo.speed}배속</span>}
       {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}{summary && <> <span className="badge">{tierName(summary.tier)}</span></>}</summary><div className="panel member-menu-items">
         <button onClick={() => { setView('market'); if (profileMenu.current) profileMenu.current.open = false; requestAnimationFrame(() => document.querySelector('[aria-label="내 계좌"]')?.scrollIntoView?.({ block: 'nearest' })) }}>내 계좌</button>
@@ -174,6 +177,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
     {view === 'ranking' && <RankingPanel key={user?.id ?? 'guest'} source={source} reset={resetCount} />}
     {view === 'season' && <Season key={user?.id ?? 'guest'} source={source} reset={resetCount} />}
+    {view === 'record' && user && <MyRecord key={user.id} source={source} reset={resetCount} />}
     {view === 'privacy' && <Privacy mock={!server} />}
     {demoOpened && server && user?.isAdmin && <div hidden={view !== 'demo'}><DemoShowcase source={source} state={demo} closeTools={closeDemo} update={setDemo} go={goDemo} /></div>}
     {view === 'demo' && demoUnavailable && <p className="panel">이 서버에서는 시연 도구가 꺼져 있습니다.</p>}
