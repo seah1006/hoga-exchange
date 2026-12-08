@@ -19,7 +19,7 @@ internal static class AccountEndpoints
             var names = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.Nickname })
                 .ToDictionaryAsync(u => u.Id, u => u.Nickname, c.RequestAborted);
             return View(snapshot.Round, snapshot.UpdatedAtUtc, snapshot.Entries.Select((a, i) => new RoundEntry(
-                snapshot.Generation, i + 1, a.Id, names.GetValueOrDefault(a.Id, Members.DeletedNickname), a.ReturnBp, a.Valuation)), Members.Id(c));
+                snapshot.Generation, i + 1, a.Id, names.GetValueOrDefault(a.Id, Members.DeletedNickname), a.ReturnBp, a.Valuation, a.TradeCount, 0, 0)), Members.Id(c));
         });
         ranking.MapGet("/rounds", async (MarketLoop market, MarketDb db, CancellationToken ct) =>
         {
