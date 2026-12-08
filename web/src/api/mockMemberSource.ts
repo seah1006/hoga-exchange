@@ -1,4 +1,4 @@
-import type { Account, AccountOrder, AccountTrade, Login, MarketMessage, OrderRequest, OrderResponse, Profile, Ranking, Registration } from './contract'
+import type { Account, AccountOrder, AccountTrade, Login, MarketMessage, OrderRequest, OrderResponse, Profile, Ranking, Registration, Season, MySummary } from './contract'
 import type { MemberSource } from './marketSource'
 import { MockMarketSource } from './mockMarketSource'
 import { MarketApiError } from './serverMarketSource'
@@ -153,6 +153,21 @@ export class MockMemberSource extends MockMarketSource implements MemberSource {
     return { round, updatedAtUtc: past?.updatedAt ?? this.updatedAt, entries: entries.slice(0, 50).map(({ rank, nickname, valuation, returnBp }) => ({ rank, nickname, valuation, returnBp })), me }
   }
   async getRankingRounds() { return [...this.archives.keys()].reverse().slice(0, 30) }
+  // 목 전용 예시(임의 지정). 실서버의 시즌 집계는 구현하지 않는다.
+  async getSeason(season = '2026-W48'): Promise<Season | null> {
+    const current = season === '2026-W48'
+    if (!current && season !== '2026-W47') return null
+    const entries: Season['entries'] = [{ rank: 1, nickname: '목 참가자', points: 95, rounds: 2, bestRound: 60, tier: 'small' }]
+    if (current && this.user) entries.push({ rank: 2, nickname: this.user.profile.nickname, points: 42, rounds: 1, bestRound: 42, tier: 'coin' })
+    return { season, startsRound: current ? '2026-11-23' : '2026-11-16', endsRound: current ? '2026-11-29' : '2026-11-22',
+      updatedAtUtc: this.updatedAt, entries, me: current && this.user ? { rank: 2, points: 42, rounds: 1, bestRound: 42, tier: 'coin', nextTierAt: 50 } : null }
+  }
+  async getSeasons() { return ['2026-W47'] }
+  async getMySummary(): Promise<MySummary | null> {
+    if (!this.user) return null
+    return { season: '2026-W48', tier: 'coin', seasonPoints: 42, seasonRank: 2, nextTierAt: 50,
+      lastRound: { round: '2026-11-25', rank: 2, returnBp: 240, roundPoints: 32, rankBonus: 10, tierBefore: 'coin', tierAfter: 'coin' } }
+  }
   resetRound(round: string, atUtc: string) {
     this.archives.set(this.round, { entries: this.standings(), updatedAt: atUtc })
     this.round = round; this.updatedAt = atUtc
