@@ -10,10 +10,10 @@ internal static class RoundScoring
     internal readonly record struct Score(int RoundPoints, int RankBonus);
 
     // Keep the saved standings order, but skip ineligible entries when assigning bonuses.
-    internal static Score[] Calculate(IReadOnlyList<RankCandidate> standings, Func<string, bool> isDemo)
+    internal static Score[] Calculate(IReadOnlyList<RankCandidate> standings, Func<string, bool> isIneligible)
     {
         var participants = Enumerable.Range(0, standings.Count)
-            .Where(i => standings[i].TradeCount > 0 && !isDemo(standings[i].Id)).ToArray();
+            .Where(i => standings[i].TradeCount > 0 && !isIneligible(standings[i].Id)).ToArray();
         var scores = new Score[standings.Count];
         var bonuses = Bonuses;
         for (var rank = 0; rank < participants.Length; rank++)

@@ -103,6 +103,7 @@ internal sealed partial class MarketLoop
     }
     private async Task<bool> SaveRound(DateTimeOffset now)
     {
+        // Match balances and VWAP to the successful attempt's LogicalNow(); trading continues between retries.
         var closeLogicalMs = LogicalNow();
         var valuationPrice = _ledger.ClosingPrices.Vwap(closeLogicalMs, _engine.DynamicReferencePrice);
         using var scope = scopes.CreateScope();
@@ -114,7 +115,8 @@ internal sealed partial class MarketLoop
             await db.Rounds.Where(r => r.Generation == Generation).ExecuteDeleteAsync(_stopping);
             var standings = _ledger.Standings(valuationPrice);
             var members = await db.Users.Select(u => new { u.Id, u.Nickname, u.IsDemo }).ToDictionaryAsync(u => u.Id, _stopping);
-            var scores = RoundScoring.Calculate(standings, id => IsDemoOwner(id) || members.GetValueOrDefault(id)?.IsDemo == true);
+            var scores = RoundScoring.Calculate(standings,
+                id => IsDemoOwner(id) || !members.TryGetValue(id, out var member) || member.IsDemo);
             var result = new RoundResult { Generation = Generation, Round = _round, EndedAtUtc = now.UtcDateTime,
                 ValuationPrice = valuationPrice,
                 Entries = standings.Select((a, i) => new RoundEntry(Generation, i + 1, a.Id,
