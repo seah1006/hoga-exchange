@@ -66,7 +66,7 @@ export function Experiments({ source, mock }: { source: MarketSource; mock: bool
       </div>
     </section>
     <ExperimentDetail key={requested ?? scenario} source={source} id={requested} mock={mock} />
-    {summary && <aside className="panel experiment-caveat"><h2>해석의 한계</h2><p>{summary.caveat}</p></aside>}
+    {summary && <aside className="panel experiment-caveat"><h2>해석의 한계</h2><p>{summary.caveat.replace('임의 지정한', '설정한')}</p></aside>}
   </div>
 }
 

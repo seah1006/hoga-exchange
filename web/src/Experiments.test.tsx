@@ -7,7 +7,7 @@ import { ServerMarketSource } from './api/serverMarketSource'
 const graphName = '같은 시드의 VI 켜짐과 꺼짐 가격 비교 그래프'
 afterEach(cleanup)
 
-test('목 실험: 시나리오별 집계와 100개 시드, 시연 강조 및 원문 한계를 표시한다', async () => {
+test('목 실험: 시나리오별 집계와 100개 시드, 시연 강조 및 결과의 한계를 표시한다', async () => {
   const source = new MockMarketSource()
   const summary = await source.getExperimentSummary()
   render(<Experiments source={source} mock />)
@@ -19,7 +19,7 @@ test('목 실험: 시나리오별 집계와 100개 시드, 시연 강조 및 원
   expect(distribution.querySelector('.zero-line')).not.toBeNull()
   expect(screen.getByText('+2,465원')).toBeDefined()
   expect(screen.getByText('시드별 값: 목 데이터')).toBeDefined()
-  expect(screen.getByText(summary.caveat)).toBeDefined()
+  expect(screen.getByText(summary.caveat.replace('임의 지정한', '설정한'))).toBeDefined()
   const tab = screen.getByRole('tab', { name: '팻 핑거' })
   fireEvent.keyDown(tab, { key: 'ArrowRight' })
   const panic = screen.getByRole('tab', { name: '패닉 매도' })

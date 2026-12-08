@@ -1,0 +1,7 @@
+.season-table { overflow-x: auto; }
+.season-tiers { margin-top: 1rem; }
+.season-tiers summary { cursor: pointer; }
+.last-round { margin-bottom: .75rem; }
+.last-round-heading { justify-content: space-between; }
+.round-countdown { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.member-menu summary .badge { display: inline-block; }

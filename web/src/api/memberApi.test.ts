@@ -82,3 +82,32 @@ test.each(['logout', 'deleteMe'] as const)('%s 성공 뒤 이전 연결과 익�
   expect(listener).toHaveBeenLastCalledWith({ type: 'accountUpdate', data: fixture.account })
   unsubscribe()
 })
+
+test('시즌·목록·내 요약 API는 G02 경로와 쿠키 GET을 사용한다', async () => {
+  const season = { season: '2026-W50', startsRound: '2026-12-07', endsRound: '2026-12-13', updatedAtUtc: '2026-12-08T20:00:00Z', entries: [], me: null }
+  const summary = { season: season.season, tier: 'coin', seasonPoints: 0, seasonRank: null, nextTierAt: 50, lastRound: null }
+  const fetcher = vi.fn<typeof fetch>(async (url) => Response.json(url === '/api/seasons' ? ['2026-W49'] : url === '/api/me/summary' ? summary : season))
+  const source = new ServerMarketSource({ fetcher })
+  await expect(source.getSeason()).resolves.toEqual(season)
+  await expect(source.getSeason('2026-W49')).resolves.toEqual(season)
+  await expect(source.getSeasons()).resolves.toEqual(['2026-W49'])
+  await expect(source.getMySummary()).resolves.toEqual(summary)
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.credentials])).toEqual([
+    ['/api/seasons/current', 'GET', 'include'], ['/api/seasons/2026-W49', 'GET', 'include'],
+    ['/api/seasons', 'GET', 'include'], ['/api/me/summary', 'GET', 'include'],
+  ])
+})
+
+test('시즌 단건 404와 요약 401만 null로 바꾸고 다른 오류는 전달한다', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const source = new ServerMarketSource({ fetcher })
+  fetcher.mockResolvedValueOnce(Response.json({ error: 'NotFound' }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ error: 'NotFound' }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ error: 'NotFound' }, { status: 404 }))
+  await expect(source.getSeason('잘못된/시즌')).resolves.toBeNull()
+  expect(fetcher.mock.calls[0][0]).toBe(`/api/seasons/${encodeURIComponent('잘못된/시즌')}`)
+  await expect(source.getMySummary()).resolves.toBeNull()
+  await expect(source.getMySummary()).rejects.toMatchObject({ status: 404, code: 'NotFound' })
+  await expect(source.getSeasons()).rejects.toMatchObject({ status: 404, code: 'NotFound' })
+})

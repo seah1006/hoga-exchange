@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BookSnapshot, Candle, DemoState, Trade, User } from './api/contract'
+import type { BookSnapshot, Candle, DemoState, MySummary, Trade, User } from './api/contract'
 import type { MarketConnection, MemberSource } from './api/marketSource'
 import { CandleChart } from './CandleChart'
 import { OrderBook, TradeList, ViBanner } from './MarketPanels'
@@ -11,6 +11,16 @@ import { MemberOrders } from './MemberOrders'
 import { AuthDialog, Privacy, RankingPanel, authError, roundNotice } from './Members'
 import type { AuthMode } from './Members'
 import { formatPrice, formatTime } from './format'
+import { Season } from './Season'
+import { LastRoundCard } from './LastRoundCard'
+import { formatRoundRemaining, roundRemainingMs } from './roundClock'
+import { tierName } from './tiers'
+import { useGameClock } from './useGameClock'
+
+function RoundCountdown() {
+  const now = useGameClock(1000)
+  return <div className="round-countdown" role="timer" aria-label="라운드 종료까지" title="서울 05:00 기준"><span>라운드 종료까지</span><b>{formatRoundRemaining(roundRemainingMs(now))}</b></div>
+}
 
 const connectionLabels: Record<MarketConnection, string> = {
   connecting: '시세 서버 연결 중', syncing: '시세 동기화 중', connected: '시세 서버 연결됨', reconnecting: '시세 서버 재연결 중', disconnected: '시세 서버 연결 끊김',
@@ -25,13 +35,47 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const nextTradeReceipt = useRef(0)
   const [resetCount, setResetCount] = useState(0)
   const [price, setPrice] = useState('')
-  const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'privacy' | 'ops' | 'demo'>('market')
+  const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'season' | 'privacy' | 'ops' | 'demo'>('market')
   const [demo, setDemo] = useState<DemoState>()
   const [demoOpened, setDemoOpened] = useState(false)
   const [demoUnavailable, setDemoUnavailable] = useState(false)
   const [orderExample, setOrderExample] = useState(0)
   const closeDemo = useCallback(() => { setDemoUnavailable(true); setDemoOpened(false) }, [])
   const [user, setUser] = useState<User | null>()
+  const [summaryState, setSummaryState] = useState<{ user: User; source: MemberSource; data: MySummary | null }>()
+  const summary = user && summaryState?.user === user && summaryState.source === source ? summaryState.data : null
+  const [roundChange, setRoundChange] = useState(0)
+  useEffect(() => {
+    if (!user || !source.getMySummary) return
+    let boundaryTimer: ReturnType<typeof setTimeout>
+    function scheduleBoundary() {
+      boundaryTimer = setTimeout(() => {
+        setRoundChange((count) => count + 1)
+        scheduleBoundary()
+      }, roundRemainingMs(Date.now()))
+    }
+    scheduleBoundary()
+    return () => clearTimeout(boundaryTimer)
+  }, [source, user])
+  useEffect(() => {
+    if (!user || !source.getMySummary) return
+    const summaryUser = user
+    const readSummary = source.getMySummary.bind(source)
+    let live = true
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    async function load(retriesLeft: number) {
+      try {
+        const data = await readSummary()
+        if (live) setSummaryState({ user: summaryUser, source, data })
+      } catch {
+        if (!live) return
+        setSummaryState({ user: summaryUser, source, data: null })
+        if (retriesLeft > 0) retryTimer = setTimeout(() => void load(retriesLeft - 1), 30_000)
+      }
+    }
+    void load(3)
+    return () => { live = false; clearTimeout(retryTimer) }
+  }, [source, user, resetCount, roundChange])
   const [sessionError, setSessionError] = useState('')
   const [sessionRetry, retrySession] = useState(0)
   const [auth, setAuth] = useState<AuthMode>()
@@ -106,10 +150,10 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
       document.querySelector(destination === 'account' ? '[aria-label="내 계좌"]' : '.order-entry')?.scrollIntoView?.({ block: 'nearest' }))
   }
   return <main>
-    <header><div><span className="eyebrow">시장 구조 실습 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가 거래소</h1></div>
-      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>실험 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>랭킹</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}>시연</button>}</nav>
+    <header><div><span className="eyebrow">주식 투자 경쟁 게임 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가전쟁</h1></div>
+      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>라운드 순위</button><button aria-pressed={view === 'season'} onClick={() => setView('season')}>시즌</button><button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>규칙 연구소</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}>시연</button>}</nav>
       <div className="row header-member">{server ? <span className="badge" role="status">{connectionLabels[connection]}</span> : <span className="badge">{speed}배속</span>}{server && demo && <span className="badge">{demo.speed}배속</span>}
-      {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}</summary><div className="panel member-menu-items">
+      {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}{summary && <> <span className="badge">{tierName(summary.tier)}</span></>}</summary><div className="panel member-menu-items">
         <button onClick={() => { setView('market'); if (profileMenu.current) profileMenu.current.open = false; requestAnimationFrame(() => document.querySelector('[aria-label="내 계좌"]')?.scrollIntoView?.({ block: 'nearest' })) }}>내 계좌</button>
         <button disabled={logoutBusy} onClick={() => void logout()}>{logoutBusy ? '처리 중' : '로그아웃'}</button><button disabled={logoutBusy} onClick={() => setAuth('delete')}>탈퇴</button>
       </div></details> : user === undefined ? <span role="status">로그인 확인 중</span> : <button onClick={requestLogin}>로그인/가입</button>}</div>
@@ -119,15 +163,17 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {auth && <AuthDialog initial={auth} source={source} close={() => setAuth(undefined)} changed={changed} />}
     {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다</p>}
     <div hidden={view !== 'market'}>
+    <LastRoundCard userId={user?.id} result={summary?.lastRound} />
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
-      <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div></section>
+      <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
       <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section><TradeList trades={trades} /></div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} example={orderExample} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
     </> : <p>시세 불러오는 중</p>}
     </div>
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
     {view === 'ranking' && <RankingPanel key={user?.id ?? 'guest'} source={source} reset={resetCount} />}
+    {view === 'season' && <Season key={user?.id ?? 'guest'} source={source} reset={resetCount} />}
     {view === 'privacy' && <Privacy mock={!server} />}
     {demoOpened && server && user?.isAdmin && <div hidden={view !== 'demo'}><DemoShowcase source={source} state={demo} closeTools={closeDemo} update={setDemo} go={goDemo} /></div>}
     {view === 'demo' && demoUnavailable && <p className="panel">이 서버에서는 시연 도구가 꺼져 있습니다.</p>}

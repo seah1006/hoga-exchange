@@ -77,5 +77,19 @@ export interface AccountOrder extends OrderRequest {
   orderId: string; filledQuantity: number; remainingQuantity: number; status: Explanation['status']; createdAtMs: number
 }
 export interface AccountTrade extends OrderRequest { orderId: string; logicalTimeMs: number }
-export interface RankingPosition { isDemo?: boolean; rank: number; returnBp: number; valuation: number }
+export interface RankingPosition { isDemo?: boolean; rank: number; returnBp: number; valuation: number; roundPoints?: number; rankBonus?: number }
 export interface Ranking { round: string; updatedAtUtc: string; entries: (RankingPosition & { nickname: string })[]; me: RankingPosition | null }
+
+export type Tier = 'coin' | 'small' | 'mid' | 'large' | 'blueChip' | 'leader' | (string & Record<never, never>)
+export interface SeasonPosition { rank: number; points: number; rounds: number; bestRound: number; tier: Tier }
+export interface SeasonEntry extends SeasonPosition { nickname: string }
+export interface Season {
+  season: string; startsRound: string; endsRound: string; updatedAtUtc: string
+  entries: SeasonEntry[]; me: (SeasonPosition & { nextTierAt: number | null }) | null
+}
+export interface LastRound {
+  round: string; rank: number; returnBp: number; roundPoints: number; rankBonus: number; tierBefore: Tier; tierAfter: Tier
+}
+export interface MySummary {
+  season: string; tier: Tier; seasonPoints: number; seasonRank: number | null; nextTierAt: number | null; lastRound: LastRound | null
+}

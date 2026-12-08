@@ -121,6 +121,7 @@ export function RankingPanel({ source, reset }: { source: MemberSource; reset: n
   }, [source, round, requestKey])
   const active = state.key === requestKey ? state : null
   const data = active?.data
+  const hasRoundPoints = data?.entries.some((entry) => entry.roundPoints !== undefined)
   return <section className="panel ranking"><h2>라운드 랭킹</h2><p className="muted">{roundNotice}</p>
     <p className="muted">교육용 모의투자 · 한 사람이 여러 계정을 쓰는 경우를 막지 않습니다.</p>
     <label>조회할 라운드<select value={round} onChange={(event) => setRound(event.target.value)}><option value="">현재 라운드</option>{rounds.map((item) => <option key={item}>{item}</option>)}</select></label>
@@ -130,7 +131,7 @@ export function RankingPanel({ source, reset }: { source: MemberSource; reset: n
     {data === null && <p>해당 라운드가 없습니다.</p>}
     {data && <><p className="muted">{data.round} · 갱신 {rankingTime.format(new Date(data.updatedAtUtc))} (한국시간)</p>
       {data.me && <p className="ranking-me">내 순위 {data.me.rank}위 · {formatReturn(data.me.returnBp)} · {formatPrice(data.me.valuation)}</p>}
-      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th></tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.isDemo && <small> (시연 참가자)</small>}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td></tr>)}</tbody></table>}
+      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th>{hasRoundPoints && <th scope="col">라운드 점수 ({round ? '확정' : '예상'})</th>}</tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.isDemo && <small> (시연 참가자)</small>}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td>{hasRoundPoints && <td>{entry.roundPoints === undefined ? '-' : <>{entry.roundPoints + (entry.rankBonus ?? 0)}{(entry.rankBonus ?? 0) > 0 && <small> (+{entry.rankBonus})</small>}</>}</td>}</tr>)}</tbody></table>}
     </>}
   </section>
 }

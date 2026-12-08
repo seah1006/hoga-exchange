@@ -46,7 +46,7 @@ test('주문 거부, 재생 복구, 실험 화면의 시연 흐름을 렌더한�
   act(() => source.advance())
   expect(screen.queryByText('재생으로 복구됨')).toBeNull()
   expect(screen.queryByText(/\/ 일치/)).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '실험 화면' }))
+  fireEvent.click(screen.getByRole('button', { name: '규칙 연구소' }))
   expect(await screen.findByRole('heading', { name: 'VI 비교 실험' })).toBeDefined()
   const graph = await screen.findByRole('img', { name: '같은 시드의 VI 켜짐과 꺼짐 가격 비교 그래프' })
   expect(graph.querySelector('rect.auction-window')).not.toBeNull()

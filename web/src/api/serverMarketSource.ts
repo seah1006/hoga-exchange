@@ -1,5 +1,5 @@
 import { HubConnectionBuilder } from '@microsoft/signalr'
-import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
+import type { CrashResult, DemoState, DemoBackup, Account, AccountOrder, AccountTrade, Login, Profile, Ranking, Season, MySummary, Registration, User, CancelResponse, Experiment, ExperimentSummary, Explanation, MarketMessage, Messages, OrderRequest, OrderResponse, Scenario, StateHash } from './contract'
 import type { MarketConnection, MemberSource } from './marketSource'
 import { readAdminKey } from './adminKey'
 
@@ -205,6 +205,12 @@ export class ServerMarketSource implements MemberSource {
   getAccountTrades() { return this.request<AccountTrade[]>('/api/account/trades') }
   getRanking(round?: string) { return this.lookup<Ranking>(round ? `/api/ranking/${encodeURIComponent(round)}` : '/api/ranking') }
   getRankingRounds() { return this.request<string[]>('/api/ranking/rounds') }
+  getSeason(season?: string) { return this.lookup<Season>(`/api/seasons/${season ? encodeURIComponent(season) : 'current'}`) }
+  getSeasons() { return this.request<string[]>('/api/seasons') }
+  async getMySummary() {
+    try { return await this.request<MySummary>('/api/me/summary') }
+    catch (error) { if (error instanceof MarketApiError && error.status === 401) return null; throw error }
+  }
 
   placeOrder(order: OrderRequest) { return this.mutate<OrderResponse>('/api/orders', { method: 'POST', body: order }) }
   cancelOrder(orderId: string) { return this.mutate<CancelResponse>(`/api/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' }) }
