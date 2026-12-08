@@ -13,7 +13,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Urls: http://0.0.0.0:8080
-      DOTNET_GCHeapHardLimit: '0x9000000' # 임의 지정: 144 MiB managed heap (mem_limit 상향에 맞춤)
+      DOTNET_GCHeapHardLimit: '0xB000000' # 임의 지정: 176 MiB managed heap. 힙 외 메모리 약 30~40MiB(12/08 측정 추정)를 남긴다
       DOTNET_EnableWriteXorExecute: '0' # W^X 이중 매핑(공유 메모리 약 48MiB)을 끈다. 단점: JIT 코드 보호 기능 하나가 빠진다
       Market__AdminKey: ${Market__AdminKey:?configure in the server .env}
       Market__TrustedProxyNetwork: ${HOGA_EDGE_IPV4_SUBNET:?set the private Caddy/Hoga bridge IPv4 CIDR}

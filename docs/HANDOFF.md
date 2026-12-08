@@ -115,5 +115,7 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
 
 ## 11. 메모리 응급 조치 (2026-12-08 15:55 KST, 집 PC)
 - 12/08 01:17 KST 호가 컨테이너가 cgroup OOM(한도 192MiB)으로 종료 후 자동 재시작, 저널 복구까지 약 50초 중단. 앱 메모리(anon)가 라운드 거래량에 비례해 증가(새 라운드 약 46MiB → 종료 직전 약 136MiB) + .NET W^X 이중 매핑 공유 메모리 약 48MiB.
-- 조치(사용자 승인): `mem_limit`/`memswap_limit` 256m, `DOTNET_GCHeapHardLimit` 0x9000000(144MiB), `DOTNET_EnableWriteXorExecute=0`(모두 임의 지정). 서버 릴리스 폴더의 compose만 교체(원본 `docker-compose.hoga.yml.bak-20261208`)하고 같은 이미지로 hoga만 재생성. 공유 메모리 48→0MiB 확인.
+- 조치(사용자 승인): `mem_limit`/`memswap_limit` 256m, `DOTNET_GCHeapHardLimit` 0xB000000(176MiB, 처음 144MiB로 올렸다가 30배속 시험 뒤 재조정), `DOTNET_EnableWriteXorExecute=0`(모두 임의 지정). 서버 릴리스 폴더의 compose만 교체(원본 `docker-compose.hoga.yml.bak-20261208`)하고 같은 이미지로 hoga만 재생성. 공유 메모리 48→0MiB 확인.
 - 남은 일: 거래량에 비례해 늘어나는 메모리의 근본 원인 수정(발표 뒤). 저널 20만 건 복구에 약 50초가 걸려 헬스체크 유예(20초+3회)보다 길다 → 재기동 직후 잠깐 unhealthy로 보이고 `up --wait`가 실패로 끝날 수 있다.
+- 30배속+가상 참가자 8명 시험(12/08 15:58~16:02, 약 4분): 앱 메모리 132→약 170MiB(최고 184), 1배속으로 되돌려도 내려가지 않음. 메모리는 현재 라운드에 쌓인 체결·주문 양에 비례하고 재시작(저널 재생)으로도 거의 줄지 않는다. 30배속은 분당 약 9MiB 증가(측정값). OOM·재시작·오류 로그 없음.
+- 발표 당일: 30배속은 팻 핑거 단계에서만 짧게, 나머지는 10배속. 시연 직전 "시장 초기화"(저널 보관 후 빈 시장)로 메모리를 비우는 안은 사용자 결정 대기(라운드가 모두에게 끝남).
