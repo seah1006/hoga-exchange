@@ -1,6 +1,7 @@
 # 서버-화면 계약 (CONTRACT) v0.8
 
 변경 이력:
+- v0.8.1 (TASK-G04) 내 업적·라운드·시즌 기록 API와 내 요약의 새 업적 목록 추가.
 - v0.8 (TASK-G02) 시즌 순위·지난 시즌·내 요약 API와 라운드 랭킹의 점수 필드 추가.
 - v0.7.3 (2026-12-08, dev/game, TASK-G01) 지난 라운드 랭킹의 평가 기준을 마감 10분 VWAP로 바꿈(3장 랭킹). 필드 변경 없음.
 - v0.7.2 (2026-12-07) `GET /api/admin/demo` 및 같은 시연 상태 응답·방송에 `autoRevertAtUtc`(UTC ISO 8601 또는 `null`) 추가. 1배속이 아닌 상태 또는 참가자 활성 상태를 관리자 배속·참가자 설정 이후 실제 경과 시간(`Market:DemoAutoRevertMinutes`, 기본 60분, 임의 지정)으로 제한한다.
@@ -277,3 +278,16 @@
 - 내 요약: `{ season, tier, seasonPoints, seasonRank, nextTierAt, lastRound }`. `seasonRank`는 현재 시즌 기록이 없으면 `null`이다. `nextTierAt`은 다음 등급 하한(최고 등급이면 `null`)이다.
 - `lastRound`: `{ round, rank, returnBp, roundPoints, rankBonus, tierBefore, tierAfter }`. 방금 끝난 라운드(생 세대 제외, 마감 시각 기준)에 내 기록이 없으면 `null`. `tierBefore`/`tierAfter`는 그 라운드가 속한 시즌에서 해당 세대의 결과를 제외/포함한 등급이다. 제외하더라도 같은 날짜의 이전 세대 결과는 유지한다.
 - 등급 코드(기준 임의 지정): `coin` 동전주, `small` 소형주, `mid` 중형주, `large` 대형주, `blueChip` 우량주, `leader` 대장주. 시즌 API/내 요약은 이메일·회원 ID를 반환하지 않는다. 탈퇴자는 현재 시즌에서 빠지고 이미 확정된 시즌에서는 `탈퇴한 사용자`로 남는다.
+
+### 내 기록·업적 (v0.8.1, 추가)
+
+| 경로 (GET) | 응답 |
+|---|---|
+| `/api/me/achievements` | `[{ code, round, achievedAtUtc }]` (달성 시각 오름차순, 동시 달성은 코드 오름차순) |
+| `/api/me/rounds` | `[{ round, rank, returnBp, roundPoints, rankBonus, tradeCount }]` (최근 30개 기록, 날짜 최신순, 생 세대 제외) |
+| `/api/me/seasons` | `[{ season, rank, points, tier }]` (확정 시즌 최신순) |
+
+- 세 조회는 로그인한 본인의 기록만 반환한다. 비로그인은 401 `{ "error": "Unauthorized" }`, 응답에 이메일·회원 ID는 포함하지 않는다. `Cache-Control: no-store`.
+- 라운드는 최근 30개 고유 날짜(임의 지정)이며, 날짜 내 중복은 `roundPoints + rankBonus` 최대값 하나만 반환한다. 동점은 마감 시각, 세대 ID 내림차순(임의 지정)이다.
+- 업적 코드는 `firstFill`, `auctionFill`, `priceLimit`, `queueFill`, `contrarian`, `streak7`이다. 회원별·코드별 최초 달성만 저장하고, `achievedAtUtc`는 해당 마감 시각(UTC)이다.
+- `/api/me/summary`의 `lastRound`가 객체이면 `newAchievements: [code]`를 추가한다. 바로 그 라운드에서 처음 얻은 업적만 담고 없으면 빈 배열이다. `lastRound: null` 조건은 그대로다.
