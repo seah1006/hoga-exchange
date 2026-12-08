@@ -267,7 +267,7 @@
 |---|---|
 | `/api/seasons/current` | 현재 시즌 순위 (아래 형식) |
 | `/api/seasons/{season}` | 확정된 지난 시즌 순위 (같은 형식). 형식이 틀리거나 확정 기록이 없으면 404 `{ "error": "NotFound" }` |
-| `/api/seasons` | 확정 시즌 ID 배열 `["2026-W50", …]` (최신순, 최대 30개, 임의 지정) |
+| `/api/seasons` | 확정 시즌 ID 배열 `["2026-W50", …]` (최신순, 최대 30개, 임의 지정). `Cache-Control: no-store` |
 | `/api/me/summary` | 아래 내 요약. 비로그인은 401 `{ "error": "Unauthorized" }` |
 
 시즌 순위는 `{ season, startsRound, endsRound, updatedAtUtc, entries, me }`이다. 시즌 ID는 ISO 주 `YYYY-Www`, 시작/끝 라운드는 월요일/일요일 `YYYY-MM-DD`이다. `updatedAtUtc`는 현재 시즌의 캐시 계산 시각, 지난 시즌의 확정 시각이다.
@@ -275,5 +275,5 @@
 - `entries`: 상위 50명(임의 지정) `[{ rank, nickname, points, rounds, bestRound, tier }]`. `rounds`는 참가 날짜 수, `bestRound`는 날짜별 점수 최댓값이다. 같은 날짜는 해당 회원의 라운드 점수+보너스 중 최댓값만 쓰고, 상위 5일(임의 지정)의 합계를 `points`로 쓴다.
 - `me`: `{ rank, points, rounds, bestRound, tier, nextTierAt }`. 로그인한 참가자에게만 반환하며 상위 50명 밖이어도 제공한다. 그 외에는 `null`이다.
 - 내 요약: `{ season, tier, seasonPoints, seasonRank, nextTierAt, lastRound }`. `seasonRank`는 현재 시즌 기록이 없으면 `null`이다. `nextTierAt`은 다음 등급 하한(최고 등급이면 `null`)이다.
-- `lastRound`: `{ round, rank, returnBp, roundPoints, rankBonus, tierBefore, tierAfter }`. 방금 끝난 라운드(생 세대 제외, 마감 시각 기준)에 내 기록이 없으면 `null`. `tierBefore`/`tierAfter`는 그 라운드가 속한 시즌에서 해당 날짜의 점수를 제외/포함한 등급이다.
+- `lastRound`: `{ round, rank, returnBp, roundPoints, rankBonus, tierBefore, tierAfter }`. 방금 끝난 라운드(생 세대 제외, 마감 시각 기준)에 내 기록이 없으면 `null`. `tierBefore`/`tierAfter`는 그 라운드가 속한 시즌에서 해당 세대의 결과를 제외/포함한 등급이다. 제외하더라도 같은 날짜의 이전 세대 결과는 유지한다.
 - 등급 코드(기준 임의 지정): `coin` 동전주, `small` 소형주, `mid` 중형주, `large` 대형주, `blueChip` 우량주, `leader` 대장주. 시즌 API/내 요약은 이메일·회원 ID를 반환하지 않는다. 탈퇴자는 현재 시즌에서 빠지고 이미 확정된 시즌에서는 `탈퇴한 사용자`로 남는다.
