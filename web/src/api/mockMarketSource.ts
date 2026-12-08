@@ -8,6 +8,9 @@ export const DEFAULT_SPEED = 10
 export const EXPERIMENT_ID = 'exp-1'
 const priceOnGrid = (price: number) => Math.min(UPPER, Math.max(LOWER, Math.round(price / TICK) * TICK))
 const initial = (seed: number) => ({ random: seed >>> 0, seq: 0, time: 0, last: 10000, name: 'Calm' as Scenario, step: 0, vi: null as Vi | null, candle: null as Candle | null, nextOrder: 0, orders: {} as Record<string, OrderRequest & { cancelled: boolean }> })
+const MOCK_ROUND = '2026-12-08' // 임의 지정: UI 예시 라운드
+const MOCK_NEWS = { round: MOCK_ROUND, atLogicalMs: 0, kind: 'Headline', headline: '강세장에 매수 분위기 이어져' } as const
+
 type Action = { type: 'step' } | { type: 'scenario'; name: Scenario } | { type: 'order'; order: OrderRequest } | { type: 'cancel'; id: string }
 
 export class MockMarketSource implements MarketSource {
@@ -26,6 +29,7 @@ export class MockMarketSource implements MarketSource {
   subscribe(handler: (message: MarketMessage) => void) {
     this.listeners.add(handler)
     handler({ type: 'bookSnapshot', data: this.book() })
+    handler({ type: 'marketMood', data: { round: MOCK_ROUND, mood: 'Bullish', news: [MOCK_NEWS] } })
     if (this.state.candle) handler({ type: 'candle', data: { ...this.state.candle } })
     this.timer ??= setInterval(() => this.advance(), STEP / this.speed)
     return () => {

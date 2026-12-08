@@ -41,7 +41,7 @@ internal sealed class MarketUnavailableException(Exception? inner = null)
 internal sealed partial class MarketLoop(
     IOptions<MarketOptions> configuration, IWebHostEnvironment environment, TimeProvider time,
     IHubContext<MarketHub> hub, ILogger<MarketLoop> logger, IServiceScopeFactory scopes, MarketMetrics metrics,
-    IRoundBackupTrigger backup) : BackgroundService
+    IRoundBackupTrigger backup, IOptions<MarketMoodOptions> game) : BackgroundService
 {
     private const int MaxBotTicksPerBatch = 30; // 임의 지정: 30배속의 정상 100ms 주기까지 처리
     private static readonly TimeSpan Cadence = TimeSpan.FromMilliseconds(100);
@@ -61,6 +61,7 @@ internal sealed partial class MarketLoop(
     private CancellationToken _stopping;
     private readonly SemaphoreSlim _expiredRead = new(1); // 임의 지정: cap concurrent journal scans.
     private LiveBots? _bots;
+    private MarketMood? _marketMood;
     private long _nextBotTick;
     private bool _botBatchQueued;
     private long _journalAttempts, _generation;
@@ -158,6 +159,7 @@ internal sealed partial class MarketLoop(
             await client.SendAsync("bookSnapshot", _projection.Snapshot(_engine, _seq), send.Token);
             if (owner is not null && !_withdrawn.Contains(owner)) await client.SendAsync("accountUpdate", AccountView(owner), send.Token);
             await client.SendAsync("demoState", DemoState, send.Token);
+            if (_marketMood is { } mood) await client.SendAsync("marketMood", mood.Snapshot(), send.Token);
             await hub.Groups.AddToGroupAsync(id, MarketHub.Group, send.Token);
             if (owner is not null && !_withdrawn.Contains(owner)) _online[id] = owner;
             return true;
@@ -216,7 +218,7 @@ internal sealed partial class MarketLoop(
             _path = Path.GetFullPath(configuration.Value.JournalPath, environment.ContentRootPath);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             _header = JournalHeader.Create(configuration.Value.BasePrice, new TickSizeTable());
-            _bots = CreateBots();
+            if (!game.Value.Moods) _bots = CreateBots();
             if (File.Exists(_path))
             {
                 _header = _header with { MarketGeneration = JournalReader.Read(_path).Header.MarketGeneration };
@@ -283,7 +285,14 @@ internal sealed partial class MarketLoop(
     }
 
     private LiveBots? CreateBots() => configuration.Value.Bots
-        ? new(configuration.Value.BotSeed, configuration.Value.BasePrice, configuration.Value.BotIntensity) : null;
+        ? new(_marketMood?.BotSeed ?? configuration.Value.BotSeed, configuration.Value.BasePrice,
+            configuration.Value.BotIntensity, _marketMood?.Mood ?? Mood.Calm) : null;
+
+    private void StartMarketMood()
+    {
+        _marketMood = new(configuration.Value.BotSeed, _round);
+        _bots = CreateBots();
+    }
 
     private string OrderIdPrefix => _header.MarketGeneration is { } generation ? $"o-{generation:N}-" : "o-";
     private string OrderId(long sequence) => OrderIdPrefix + sequence.ToString(CultureInfo.InvariantCulture);
@@ -292,6 +301,7 @@ internal sealed partial class MarketLoop(
     {
         _header = _header with { MarketGeneration = Guid.NewGuid() };
         LoadRound(now);
+        if (game.Value.Moods) StartMarketMood();
         _writer = new JournalWriter(_path, _header);
         _engine = _header.CreateEngine();
         _projection = new();
@@ -306,6 +316,7 @@ internal sealed partial class MarketLoop(
         _timeAtStart = _projection.LogicalTimeMs;
         _timeOrigin = time.GetTimestamp();
         AlignBotTick(_timeAtStart);
+        _marketMood?.SkipPast(_timeAtStart);
         ResetParticipantSchedule(_timeAtStart);
     }
 
@@ -354,7 +365,7 @@ internal sealed partial class MarketLoop(
             try { File.Delete(previousRoundPath); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { logger.LogWarning("Could not prune previous round metadata"); }
-            _bots = CreateBots();
+            if (!game.Value.Moods) _bots = CreateBots();
             RestartClock();
             foreach (var old in Directory.EnumerateFiles(directory, "market-????????-??????.jsonl")
                 .Where(p => p != _path && p != archive)
@@ -370,6 +381,7 @@ internal sealed partial class MarketLoop(
         finally { _expiredRead.Release(); }
         backup.AfterReset(time.GetUtcNow());
         await Broadcast("marketReset", new { symbol = "HOGA", atUtc = now.UtcDateTime, reason });
+        if (_marketMood is { } mood) await Broadcast("marketMood", mood.Snapshot());
         foreach (var id in _online.Values.Distinct(StringComparer.Ordinal)) await PublishAccount(id);
         _snapshotPending = true;
         await PublishSnapshotIfDue();
@@ -379,6 +391,7 @@ internal sealed partial class MarketLoop(
     private void Restore(bool rebuildBots = false)
     {
         LoadRound(time.GetUtcNow(), restoring: true);
+        if (rebuildBots && game.Value.Moods) StartMarketMood();
         _writer = JournalWriter.OpenExisting(_path, _header);
         var projection = new MarketProjection();
         var restored = Recovery.Restore(_path, expectedHeader: _header,
@@ -393,6 +406,7 @@ internal sealed partial class MarketLoop(
         _engine = restored.Engine;
         _seq = restored.LastSequence;
         _restored = true;
+        if (!rebuildBots) _marketMood?.SkipPast(LogicalNow());
         RefreshRanking(time.GetUtcNow());
         logger.LogInformation("Market restored: restoredFromJournal=true, seq={Sequence}, hash={Hash}", _seq, restored.StateHash);
     }
@@ -416,6 +430,7 @@ internal sealed partial class MarketLoop(
         // Continuous matching does not require periodic input. Avoid idle writes and sequence/hash churn.
         if (_projection.Vi is not null)
             await Process(new AdvanceTime(checked(_seq + 1), LogicalNow()));
+        if (_bots is null && _marketMood is not null) await PublishDueNews(LogicalNow());
         if (!_botBatchQueued && ((_bots is not null && _nextBotTick <= LogicalNow()) ||
             (_participants.Length > 0 && _nextParticipantTick <= LogicalNow())))
             _botBatchQueued = _requests.Writer.TryWrite(new BotBatch(RunBots));
@@ -445,12 +460,28 @@ internal sealed partial class MarketLoop(
         {
             var tick = _nextBotTick;
             _nextBotTick += LiveBots.TickMs;
+            if (_marketMood is not null) await PublishDueNews(tick);
             await _bots!.Step(tick, _engine, id => CancelBot(id, tick), async (account, side, price, quantity) =>
             {
                 var next = checked(_seq + 1);
                 await Process(new PlaceLimitOrder(OrderId(next), side,
                     price, quantity, "bot:" + account, next, Math.Max(tick, _projection.LogicalTimeMs)));
             });
+        }
+    }
+
+    private async Task PublishDueNews(long logicalTime)
+    {
+        while (_marketMood!.TryTakeDue(logicalTime, out var news))
+        {
+            if (_bots is { } bots && news.Kind != NewsKind.Headline)
+            {
+                await bots.ExpireScenario(logicalTime, id => CancelBot(id, logicalTime));
+                if (bots.CurrentScenario == Scenario.Calm)
+                    await bots.Select(news.Kind == NewsKind.FatFinger ? Scenario.FatFinger : Scenario.PanicSell,
+                        logicalTime, id => CancelBot(id, logicalTime));
+            }
+            await Broadcast("marketNews", news.Message);
         }
     }
 

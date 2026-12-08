@@ -4,7 +4,7 @@ using Hoga.Engine;
 namespace Hoga.Server;
 
 // Runs exclusively on the market queue. Strategies produce proposals, never engine commands.
-internal sealed class LiveBots(long seed, long basePrice, double intensity = 1.0)
+internal sealed class LiveBots(long seed, long basePrice, double intensity = 1.0, Mood mood = Mood.Calm)
 {
     internal const long TickMs = 100; // Same logical grid as TASK-005 (toy setting).
     internal const long CooldownMs = 180_000; // 임의 지정: includes a possible 150s VI auction.
@@ -28,16 +28,21 @@ internal sealed class LiveBots(long seed, long basePrice, double intensity = 1.0
         _fired = false;
     }
 
+    internal long FairValue => _fair;
+
+    internal ValueTask ExpireScenario(long tick, Func<string, Task> cancel) =>
+        CurrentScenario != Scenario.Calm && tick >= _expires ? Select(Scenario.Calm, tick, cancel) : ValueTask.CompletedTask;
+
     public async ValueTask Step(long tick, MatchingEngine engine,
         Func<string, Task> cancel, Func<string, Side, long, long, Task> place)
     {
-        if (CurrentScenario != Scenario.Calm && tick >= _expires) await Select(Scenario.Calm, tick, cancel);
+        await ExpireScenario(tick, cancel);
         // Only the regular strategy clock slows down; the market and scenario clock do not.
         var strategyStep = (long)Math.Floor(tick / TickMs * intensity);
         var regularDue = strategyStep > (long)Math.Floor((tick / TickMs - 1) * intensity);
         if (regularDue)
         {
-            _fair = Math.Clamp(_fair + 10 * (_fairStream.NextBelow(3) - 1), engine.LowerLimit, engine.UpperLimit);
+            _fair = Math.Clamp(_fair + MarketMood.FairStep(mood, _fairStream), engine.LowerLimit, engine.UpperLimit);
             foreach (var bot in _regular)
                 if (bot.Requote(View(strategyStep * TickMs, engine)) is { } quotes) await Requote(bot, quotes);
         }

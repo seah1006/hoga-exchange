@@ -1,6 +1,7 @@
 # 서버-화면 계약 (CONTRACT) v0.8
 
 변경 이력:
+- v0.8.2 (TASK-G05) `Game:Moods` 활성 시 SignalR `marketMood`, `marketNews` 추가(기본 꺼짐). 켠 상태에서 서버가 재시작되면 논리 시계가 마지막 저널 시각으로 돌아가므로, 그 뒤에 나갔던 뉴스가 같은 논리 시각에 다시 방송될 수 있다(알려진 한계, REVIEW-G04-G05).
 - v0.8.1 (TASK-G04) 내 업적·라운드·시즌 기록 API와 내 요약의 새 업적 목록 추가.
 - v0.8 (TASK-G02) 시즌 순위·지난 시즌·내 요약 API와 라운드 랭킹의 점수 필드 추가.
 - v0.7.3 (2026-12-08, dev/game, TASK-G01) 지난 라운드 랭킹의 평가 기준을 마감 10분 VWAP로 바꿈(3장 랭킹). 필드 변경 없음.
@@ -72,6 +73,18 @@
 { "type": "Triggered", "kind": "Dynamic", "referencePrice": 10000, "triggerPrice": 10600, "atMs": 3600000, "ruleId": "R-VI-01" }
 ```
 - `type`: `"Triggered"` | `"Released"`. 해제 시 `auctionPrice`(단일가 체결가) 추가.
+
+### `marketMood` (접속·재연결 직후 및 라운드 초기화 시)
+`Game:Moods=true`일 때만 보낸다. 접속 시 `demoState` 다음, 초기화 시 `marketReset` 다음에 전송한다. `round`는 `yyyy-MM-dd`, `mood`는 `Calm` | `Bullish` | `Bearish` | `Volatile`. `news`에는 이미 발표된 뉴스만 시각 오름차순으로 포함한다(최대 3개, 임의 지정).
+```json
+{ "round": "2026-12-08", "mood": "Bullish", "news": [] }
+```
+
+### `marketNews` (뉴스 발표 시)
+`Game:Moods=true`일 때만 모두에게 방송한다. `atLogicalMs`는 해당 라운드의 예정 논리 시각. `kind`는 `FatFinger` | `PanicSell` | `Headline`. 시연 시나리오가 진행 중이면 뉴스는 방송하지만 그 시나리오를 바꾸지 않는다. 복구 논리 시각까지의 뉴스는 이력으로만 제공하고 다시 방송하지 않는다.
+```json
+{ "round": "2026-12-08", "atLogicalMs": 1800000, "kind": "FatFinger", "headline": "대량 주문 입력 실수 발생" }
+```
 
 ## 2. REST
 | 메서드·경로 | 요청 | 응답 |

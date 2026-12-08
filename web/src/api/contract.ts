@@ -26,7 +26,10 @@ export type ViEvent = ViEventFields & ({ type: 'Triggered' } | { type: 'Released
 export interface MarketReset { symbol: 'HOGA'; atUtc: string; reason: 'Daily' | 'Admin' }
 export interface DemoState { speed: number; allowedSpeeds: number[]; participants: { enabled: boolean; count: number }; autoRevertAtUtc: string | null }
 export interface DemoBackup { ok: true; completedAtUtc: string; files: { name: string; bytes: number }[] }
-export interface Messages { demoState: DemoState; accountUpdate: Account; marketReset: MarketReset; bookSnapshot: BookSnapshot; trade: Trade; candle: Candle; viEvent: ViEvent }
+export type Mood = 'Calm' | 'Bullish' | 'Bearish' | 'Volatile'
+export interface MarketNews { round: string; atLogicalMs: number; kind: 'FatFinger' | 'PanicSell' | 'Headline'; headline: string }
+export interface MarketMood { round: string; mood: Mood; news: MarketNews[] }
+export interface Messages { marketMood: MarketMood; marketNews: MarketNews; demoState: DemoState; accountUpdate: Account; marketReset: MarketReset; bookSnapshot: BookSnapshot; trade: Trade; candle: Candle; viEvent: ViEvent }
 export type MarketMessage = { [K in keyof Messages]: { type: K; data: Messages[K] } }[keyof Messages]
 export interface OrderRequest { side: Side; price: number; quantity: number }
 export type OrderResponse =
