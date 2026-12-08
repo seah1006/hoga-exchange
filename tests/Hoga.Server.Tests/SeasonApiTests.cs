@@ -65,7 +65,7 @@ public sealed partial class MarketTests
         var summary = await Get(client, "/api/me/summary");
         SeasonFields(summary, "season", "tier", "seasonPoints", "seasonRank", "nextTierAt", "lastRound");
         var last = summary.GetProperty("lastRound");
-        SeasonFields(last, "round", "rank", "returnBp", "roundPoints", "rankBonus", "tierBefore", "tierAfter");
+        SeasonFields(last, "round", "rank", "returnBp", "roundPoints", "rankBonus", "tierBefore", "tierAfter", "newAchievements");
         Assert.Equal("2026-11-27", last.GetProperty("round").GetString());
         Assert.Equal("coin", last.GetProperty("tierBefore").GetString());
         Assert.Equal("small", last.GetProperty("tierAfter").GetString());

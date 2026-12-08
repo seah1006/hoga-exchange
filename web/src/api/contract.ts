@@ -87,7 +87,11 @@ export interface Season {
   season: string; startsRound: string; endsRound: string; updatedAtUtc: string
   entries: SeasonEntry[]; me: (SeasonPosition & { nextTierAt: number | null }) | null
 }
+export interface MyAchievement { code: string; round: string; achievedAtUtc: string }
+export interface MyRound { round: string; rank: number; returnBp: number; roundPoints: number; rankBonus: number; tradeCount: number }
+export interface MySeason { season: string; rank: number; points: number; tier: Tier }
 export interface LastRound {
+  newAchievements?: string[]
   round: string; rank: number; returnBp: number; roundPoints: number; rankBonus: number; tierBefore: Tier; tierAfter: Tier
 }
 export interface MySummary {

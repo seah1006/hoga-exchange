@@ -1,0 +1,17 @@
+.record-list { list-style: none; padding: 0; }
+.season-badges, .achievement-list { display: flex; flex-wrap: wrap; gap: .65rem; }
+.achievement { flex: 1 1 14rem; border: 1px solid var(--line); border-radius: .6rem; padding: .75rem; }
+.achievement p { margin: .35rem 0 0; }
+.achievement.earned { border-color: var(--record-bonus); }
+.my-record { --record-score: #4285d4; --record-bonus: #b9681f; } /* 임의 지정: 막대 색 */
+.record-chart { margin: 0; }
+.record-chart figcaption { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: .6rem; }
+.record-chart figcaption span::before { content: ''; display: inline-block; width: .7em; height: .7em; margin-right: .4em; }
+.score-key::before { background: var(--record-score); }
+.bonus-key::before { background: var(--record-bonus); }
+.record-chart-scroll { overflow-x: auto; }
+.record-chart svg { min-width: 400px; width: min(100%, 46rem); }
+.record-chart text { fill: currentColor; font-size: 12px; }
+.record-chart line { stroke: currentColor; }
+.record-score { fill: var(--record-score); }
+.record-bonus { fill: var(--record-bonus); }

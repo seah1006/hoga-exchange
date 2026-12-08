@@ -98,7 +98,10 @@ internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes
         var rows = await Participants(db, week, generation, ct, owner, round.Round);
         var before = SeasonRules.Points(SeasonRules.DayPoints(rows.Where(e => e.Generation != round.Generation)));
         var after = SeasonRules.Points(SeasonRules.DayPoints(rows));
-        return new(round.Round, entry.Rank, entry.ReturnBp, entry.RoundPoints, entry.RankBonus, Tiers.For(before).Code, Tiers.For(after).Code);
+        var newAchievements = await AchievementRules.ForRound(db, round.Round, round.EndedAtUtc)
+            .Where(a => a.MemberId == owner).OrderBy(a => a.Code).Select(a => a.Code).ToArrayAsync(ct);
+        return new(round.Round, entry.Rank, entry.ReturnBp, entry.RoundPoints, entry.RankBonus,
+            Tiers.For(before).Code, Tiers.For(after).Code, newAchievements);
     }
 
     internal async Task FinalizeEnded(CancellationToken ct)
@@ -153,7 +156,7 @@ internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes
 }
 
 internal sealed record LastRoundSummary(string Round, int Rank, long ReturnBp, int RoundPoints, int RankBonus,
-    string TierBefore, string TierAfter);
+    string TierBefore, string TierAfter, string[] NewAchievements);
 
 // Production logging already allows the market lifecycle category.
 internal sealed class SeasonFinalizer(SeasonBoard board, ILogger<MarketLoop> log, TimeProvider time) : BackgroundService
