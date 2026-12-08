@@ -1,6 +1,7 @@
-# 서버-화면 계약 (CONTRACT) v0.7.2
+# 서버-화면 계약 (CONTRACT) v0.7.3
 
 변경 이력:
+- v0.7.3 (2026-12-08, dev/game, TASK-G01) 지난 라운드 랭킹의 평가 기준을 마감 10분 VWAP로 바꿈(3장 랭킹). 필드 변경 없음.
 - v0.7.2 (2026-12-07) `GET /api/admin/demo` 및 같은 시연 상태 응답·방송에 `autoRevertAtUtc`(UTC ISO 8601 또는 `null`) 추가. 1배속이 아닌 상태 또는 참가자 활성 상태를 관리자 배속·참가자 설정 이후 실제 경과 시간(`Market:DemoAutoRevertMinutes`, 기본 60분, 임의 지정)으로 제한한다.
 - v0.7.1 (2026-12-07, 집 PC) `POST /api/admin/crash` 응답에 처리 루프 안 같은 순번에서 잰 복구 전후 해시 추가: `{ "ok": true, "seq": 445, "before": { "seq", "stateHash", "ledgerHash" }, "after": { ... } }`. 기존 `ok`는 그대로(추가만).
 - v0.7 (2026-12-04, 집 PC, dev/service) 시연 모드(배속 전환, 가상 참가자, 즉시 백업)와 운영 요약 API, 관리자 전용 (TASK-018, TASK-019). v0.6은 학교 PC TASK-015(멱등 키) 몫.
@@ -221,6 +222,7 @@
 | `GET /api/ranking/{round}` | 지난 라운드(`YYYY-MM-DD`) 같은 형식, 없으면 404 |
 | `GET /api/ranking/rounds` | `["2026-11-26", …]` 최신순 최대 30 |
 - 랭킹에는 그 라운드에 주문을 한 번 이상 한 사용자만 나온다. 동률은 먼저 첫 주문한 사람이 위.
+- (v0.7.3, TASK-G01) 현재 라운드(`GET /api/ranking`)는 지금처럼 최근 체결가로 평가한다. 지난 라운드(`GET /api/ranking/{round}`)의 순위·`returnBp`·`valuation`은 **마감 전 10분(논리 시간) 거래량 가중 평균가(VWAP)**로 평가한 확정값이다(그 10분에 체결이 없으면 최근 체결가). 이 변경 전에 저장된 라운드는 최근 체결가 기준 그대로다. 응답 필드는 바뀌지 않는다.
 
 ### SignalR (추가)
 - 로그인한 연결에는 본인 계좌가 바뀔 때(주문 접수·체결·취소·초기화) `accountUpdate`(계좌 객체)를 보낸다. 접속 직후에도 1회. 잔고 변동 없는 단일가 진입·종료에 이 알림을 보장하지 않으므로 `bookSnapshot.phase` 변경 시 내 주문을 다시 조회한다.

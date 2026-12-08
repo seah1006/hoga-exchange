@@ -108,7 +108,8 @@
 ## 9. 데이터와 API 초안 (계약 v0.8, 추가만)
 
 SQLite (EF 마이그레이션 추가):
-- `RoundEntry`에 `TradeCount`(int), `RoundPoints`(int), `RankBonus`(int) 추가. 기존 행은 0. 마감 평가 가격 방식이 바뀌면 `ValuationPrice`(long)도 기록.
+- (G01 완료) `RoundEntry`에 `TradeCount`(int), `RoundPoints`(int), `RankBonus`(int), `Rounds`에 `ValuationPrice`(long, 마감 VWAP) 추가. 기존 행은 0. 라운드 중 탈퇴한 회원·시연 계정은 점수 0이고 참가자 수에서 빠진다.
+- 관리자 수동 초기화도 라운드 종료라 점수를 저장한다. 그래서 같은 라운드 날짜에 결과가 여럿일 수 있다. **시즌 집계(G02)는 같은 날짜에서 회원별로 가장 높은 점수 하나만 반영한다**(REVIEW-G01, 임의 지정).
 - 새 테이블 `SeasonResult(Season "YYYY-Www", MemberId, Nickname, Points, Rounds, BestRound, Rank, Tier, EndedAtUtc)`: 시즌 종료 때 확정본 저장.
 - 진행 중 시즌 순위는 `RoundEntry`를 모아 계산한다(라운드 마감 때 한 번 계산해 메모리에 캐시).
 
