@@ -23,6 +23,7 @@ internal sealed class MarketDb(DbContextOptions<MarketDb> options) : IdentityDbC
 {
     public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
     public DbSet<RoundResult> Rounds => Set<RoundResult>();
+    public DbSet<SeasonResult> SeasonResults => Set<SeasonResult>();
     protected override void OnModelCreating(ModelBuilder model)
     {
         base.OnModelCreating(model);
@@ -34,5 +35,7 @@ internal sealed class MarketDb(DbContextOptions<MarketDb> options) : IdentityDbC
         model.Entity<RoundResult>().HasIndex(x => x.Round);
         model.Entity<RoundResult>().HasMany(x => x.Entries).WithOne().HasForeignKey(x => x.Generation);
         model.Entity<RoundEntry>().HasKey(x => new { x.Generation, x.Rank });
+        model.Entity<SeasonResult>().HasKey(x => new { x.Season, x.MemberId });
+        model.Entity<SeasonResult>().HasIndex(x => new { x.Season, x.Rank });
     }
 }

@@ -125,6 +125,7 @@ internal sealed partial class MarketLoop
             db.Rounds.Add(result);
             await db.SaveChangesAsync(_stopping);
             await transaction.CommitAsync(_stopping);
+            scope.ServiceProvider.GetRequiredService<SeasonBoard>().RoundSaved();
             return true;
         }
         catch (Exception ex) when (ex is DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
@@ -145,11 +146,14 @@ internal sealed partial class MarketLoop
             await using var transaction = await db.Database.BeginTransactionAsync(_stopping);
             await db.Set<RoundEntry>().Where(e => e.MemberId == id)
                 .ExecuteUpdateAsync(e => e.SetProperty(x => x.Nickname, Members.DeletedNickname), _stopping);
+            await db.SeasonResults.Where(e => e.MemberId == id)
+                .ExecuteUpdateAsync(e => e.SetProperty(x => x.Nickname, Members.DeletedNickname), _stopping);
             if (!(await users.DeleteAsync(user)).Succeeded) return false;
             await transaction.CommitAsync(_stopping);
         }
         catch (Exception ex) when (ex is DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
         { logger.LogWarning("Account removal could not be saved"); return false; }
+        scope.ServiceProvider.GetRequiredService<SeasonBoard>().Invalidate();
         _withdrawn.Add(id);
         foreach (var key in _online.Where(p => p.Value == id).Select(p => p.Key).ToArray()) _online.Remove(key);
         return true;
