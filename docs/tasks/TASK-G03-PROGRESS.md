@@ -13,7 +13,8 @@
 - `npm run lint`: 종료 0, ESLint 경고 0.
 - `npm run build`: 종료 0, TypeScript 검사 및 Vite 번들 생성 성공(86 modules). SignalR 모듈의 PURE 주석 관련 Rollup 경고 2건.
 - `npx vitest run`: 종료 0, 14개 파일, 116개 통과(기존 87, 신규 29). 카운트다운 갱신·정리 및 카드/배지의 로그아웃 제거도 검증했다.
-- `git diff --stat dev/game...HEAD`: `web/`과 이 문서만 변경. 패키지 명세/락파일 변경 및 신규 의존성 0. push·브랜치 전환 없음.
+- `git diff --stat dev/game...HEAD`: 아래 기존 지시서 1건을 제외하면 `web/`과 이 문서만 변경했다. 패키지 명세/락파일 변경 및 신규 의존성 0. push·브랜치 전환 없음.
+- **결정(기준 차이)**: 작업 시작 HEAD `6c3de55`에는 `dev/game`에 없는 `docs/tasks/TASK-G03.md` 추가가 이미 들어 있었다. 기존 커밋/지시서는 건드리지 않고 `git diff --stat dev/game...HEAD`에 그대로 보고한다. `git diff --stat 6c3de55..HEAD`로 이번 작업 변경만 분리 확인했다.
 
 ## 바꾼 기존 단언 / 선택자
 - `web/src/App.test.tsx`: 시연 흐름에서 `실험 화면` 버튼 → `규칙 연구소`.
