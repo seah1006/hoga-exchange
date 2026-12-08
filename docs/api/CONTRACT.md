@@ -1,6 +1,7 @@
-# 서버-화면 계약 (CONTRACT) v0.7.3
+# 서버-화면 계약 (CONTRACT) v0.8
 
 변경 이력:
+- v0.8 (TASK-G02) 시즌 순위·지난 시즌·내 요약 API와 라운드 랭킹의 점수 필드 추가.
 - v0.7.3 (2026-12-08, dev/game, TASK-G01) 지난 라운드 랭킹의 평가 기준을 마감 10분 VWAP로 바꿈(3장 랭킹). 필드 변경 없음.
 - v0.7.2 (2026-12-07) `GET /api/admin/demo` 및 같은 시연 상태 응답·방송에 `autoRevertAtUtc`(UTC ISO 8601 또는 `null`) 추가. 1배속이 아닌 상태 또는 참가자 활성 상태를 관리자 배속·참가자 설정 이후 실제 경과 시간(`Market:DemoAutoRevertMinutes`, 기본 60분, 임의 지정)으로 제한한다.
 - v0.7.1 (2026-12-07, 집 PC) `POST /api/admin/crash` 응답에 처리 루프 안 같은 순번에서 잰 복구 전후 해시 추가: `{ "ok": true, "seq": 445, "before": { "seq", "stateHash", "ledgerHash" }, "after": { ... } }`. 기존 `ok`는 그대로(추가만).
@@ -224,6 +225,8 @@
 - 랭킹에는 그 라운드에 주문을 한 번 이상 한 사용자만 나온다. 동률은 먼저 첫 주문한 사람이 위.
 - (v0.7.3, TASK-G01) 현재 라운드(`GET /api/ranking`)는 지금처럼 최근 체결가로 평가한다. 지난 라운드(`GET /api/ranking/{round}`)의 순위·`returnBp`·`valuation`은 **마감 전 10분(논리 시간) 거래량 가중 평균가(VWAP)**로 평가한 확정값이다(그 10분에 체결이 없으면 최근 체결가). 이 변경 전에 저장된 라운드는 최근 체결가 기준 그대로다. 응답 필드는 바뀌지 않는다.
 
+- (v0.8, TASK-G02) 두 랭킹 응답의 `entries`와 `me`에 정수 `roundPoints`, `rankBonus`가 추가된다. 현재 라운드는 현 순위·최근 체결가 기준 예상 점수, 지난 라운드는 저장된 확정 점수다. 예상 점수에서 체결이 없거나 DB에 없는 회원 또는 시연 참가자는 제외된다.
+
 ### SignalR (추가)
 - 로그인한 연결에는 본인 계좌가 바뀔 때(주문 접수·체결·취소·초기화) `accountUpdate`(계좌 객체)를 보낸다. 접속 직후에도 1회. 잔고 변동 없는 단일가 진입·종료에 이 알림을 보장하지 않으므로 `bookSnapshot.phase` 변경 시 내 주문을 다시 조회한다.
 - 관리자 API(`/api/admin/*`)는 `Admin` 역할 세션(+CSRF) 또는 기존 `X-Admin-Key`로 호출할 수 있다.
@@ -257,3 +260,20 @@
 }
 ```
 - `history`는 최근 10분, 5초 간격(임의 지정) 최대 120개. 개인정보(이메일·닉네임·IP) 없음.
+
+## 5. 게임 API (v0.8)
+
+| 경로 (GET) | 응답 |
+|---|---|
+| `/api/seasons/current` | 현재 시즌 순위 (아래 형식) |
+| `/api/seasons/{season}` | 확정된 지난 시즌 순위 (같은 형식). 형식이 틀리거나 확정 기록이 없으면 404 `{ "error": "NotFound" }` |
+| `/api/seasons` | 확정 시즌 ID 배열 `["2026-W50", …]` (최신순, 최대 30개, 임의 지정) |
+| `/api/me/summary` | 아래 내 요약. 비로그인은 401 `{ "error": "Unauthorized" }` |
+
+시즌 순위는 `{ season, startsRound, endsRound, updatedAtUtc, entries, me }`이다. 시즌 ID는 ISO 주 `YYYY-Www`, 시작/끝 라운드는 월요일/일요일 `YYYY-MM-DD`이다. `updatedAtUtc`는 현재 시즌의 캐시 계산 시각, 지난 시즌의 확정 시각이다.
+
+- `entries`: 상위 50명(임의 지정) `[{ rank, nickname, points, rounds, bestRound, tier }]`. `rounds`는 참가 날짜 수, `bestRound`는 날짜별 점수 최댓값이다. 같은 날짜는 해당 회원의 라운드 점수+보너스 중 최댓값만 쓰고, 상위 5일(임의 지정)의 합계를 `points`로 쓴다.
+- `me`: `{ rank, points, rounds, bestRound, tier, nextTierAt }`. 로그인한 참가자에게만 반환하며 상위 50명 밖이어도 제공한다. 그 외에는 `null`이다.
+- 내 요약: `{ season, tier, seasonPoints, seasonRank, nextTierAt, lastRound }`. `seasonRank`는 현재 시즌 기록이 없으면 `null`이다. `nextTierAt`은 다음 등급 하한(최고 등급이면 `null`)이다.
+- `lastRound`: `{ round, rank, returnBp, roundPoints, rankBonus, tierBefore, tierAfter }`. 방금 끝난 라운드(생 세대 제외, 마감 시각 기준)에 내 기록이 없으면 `null`. `tierBefore`/`tierAfter`는 그 라운드가 속한 시즌에서 해당 날짜의 점수를 제외/포함한 등급이다.
+- 등급 코드(기준 임의 지정): `coin` 동전주, `small` 소형주, `mid` 중형주, `large` 대형주, `blueChip` 우량주, `leader` 대장주. 시즌 API/내 요약은 이메일·회원 ID를 반환하지 않는다. 탈퇴자는 현재 시즌에서 빠지고 이미 확정된 시즌에서는 `탈퇴한 사용자`로 남는다.
