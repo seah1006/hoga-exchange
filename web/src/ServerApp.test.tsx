@@ -24,6 +24,7 @@ function setup(isAdmin = false, stallCsrfRenewal = false) {
       case '/api/auth/csrf':
         if (stallCsrfRenewal && ++csrfRequests > 1) return new Promise(() => {})
         return Response.json({ token: 'fixture' })
+      case '/api/me/summary': return Response.json({ error: 'NotFound' }, { status: 404 })
       case '/api/account': return Response.json(account)
       case '/api/account/orders': return accountRequests()
       case '/api/account/trades': return Response.json([])
@@ -191,7 +192,7 @@ test('서버 이력과 라이브에서 동일 seq의 체결을 개별 행으로 
 test('서버 실험 화면은 demo 별칭으로 조회한다', async () => {
   const { fetcher } = setup()
   fetcher.mockResolvedValueOnce(Response.json({}, { status: 404 }))
-  fireEvent.click(screen.getByRole('button', { name: '실험 화면' }))
+  fireEvent.click(screen.getByRole('button', { name: '규칙 연구소' }))
   expect(await screen.findByText('실험을 찾을 수 없습니다.')).toBeDefined()
   expect(fetcher.mock.calls.map(([url]) => url)).toContain('/api/experiments/demo')
 })
