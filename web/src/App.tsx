@@ -51,6 +51,9 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [user, setUser] = useState<User | null>()
   const [onboarding, setOnboarding] = useState<OnboardingState>()
   const marketScreen = useRef<HTMLDivElement>(null)
+  const marketSummary = useRef<HTMLElement>(null)
+  const onboardingHeading = useRef<HTMLHeadingElement>(null)
+  const onboardingFocus = useRef<'guide' | 'market'>(undefined)
   const view = selectedView === 'record' && !user ? 'market' : selectedView
   const [summaryState, setSummaryState] = useState<{ user: User; source: MemberSource; data: MySummary | null }>()
   const summary = user && summaryState?.user === user && summaryState.source === source ? summaryState.data : null
@@ -126,22 +129,35 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   }
   const requestLogin = () => setAuth('login')
   const step = onboarding?.step !== 'done' ? onboarding?.step : undefined
+  const onboardingUserId = onboarding?.userId
+  const markFilled = useCallback(() => {
+    setOnboarding((current) => current && current.userId === onboardingUserId && current.step !== 'done' && !current.filled
+      ? { ...current, filled: true } : current)
+  }, [onboardingUserId])
+  useEffect(() => {
+    const target = onboardingFocus.current
+    if (!target || view !== 'market') return
+    onboardingFocus.current = undefined
+    const node = target === 'guide' ? onboardingHeading.current : marketSummary.current ?? marketScreen.current
+    node?.focus()
+  }, [onboarding, view])
   function advance(from: 'book' | 'order', orderId?: string) {
     setOnboarding((current) => current?.userId === onboarding?.userId && current?.step === from
-      ? { userId: current.userId, step: from === 'book' ? 'order' : 'fill', orderId }
+      ? { ...current, step: from === 'book' ? 'order' : 'fill', orderId }
       : current)
   }
   function finish() {
     if (!onboarding || activeUserId.current !== onboarding.userId) return
     saveOnboarding(onboarding.userId)
+    onboardingFocus.current = 'market'
     setOnboarding({ userId: onboarding.userId, step: 'done' })
   }
   function replay() {
     if (!user) return
     if (profileMenu.current) profileMenu.current.open = false
     setView('market')
+    onboardingFocus.current = 'guide'
     setOnboarding({ userId: user.id, step: 'book' })
-    if (step === 'book') marketScreen.current?.querySelector('[data-onboarding-target="book"]')?.scrollIntoView?.({ block: 'nearest' })
   }
 
   useEffect(() => {
@@ -219,13 +235,13 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {user?.isAdmin && view !== 'demo' && <Admin server={server} source={source} bookSeq={book?.seq} onReturn={() => setView('market')} />}
     {auth && <AuthDialog initial={auth} source={source} close={() => setAuth(undefined)} changed={changed} />}
     {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다</p>}
-    <div className="market-screen" ref={marketScreen} hidden={view !== 'market'}>
+    <div className="market-screen" ref={marketScreen} role="region" aria-label="시장 화면" tabIndex={-1} hidden={view !== 'market'}>
     {notice && <MarketNewsNotice news={notice} />}
     <LastRoundCard userId={user?.id} result={summary?.lastRound} />
-    {view === 'market' && step && <Onboarding step={step} market={marketScreen} ready={!!book} next={() => { if (step !== 'fill') advance(step) }} finish={finish} />}
+    {view === 'market' && step && <Onboarding step={step} market={marketScreen} ready={!!book} filled={onboarding?.filled} heading={onboardingHeading} next={() => { if (step !== 'fill') advance(step) }} finish={finish} />}
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
-      <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
+      <section className="summary panel" ref={marketSummary} tabIndex={-1} aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
       <div className="market">
         <OrderBook book={book} highlight={step === 'book'} onPrice={(value) => { setPrice(String(value)); advance('book') }} />
@@ -236,7 +252,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
         </div>
         {user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice}
           example={orderExample} source={source} online={!server || connection === 'connected'} showAccount
-          onAccepted={(orderId) => advance('order', orderId)} onboardingStep={step} onboardingOrderId={onboarding?.orderId} onFill={finish} /> :
+          onAccepted={(orderId) => advance('order', orderId)} onboardingStep={step} onboardingOrderId={onboarding?.orderId} onFill={onboarding?.filled ? undefined : markFilled} /> :
           <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><p>{onboardingCopy.guest}</p><button onClick={requestLogin}>로그인</button></>}</section>}
       </div>
     </> : <p>시세 불러오는 중</p>}

@@ -11,12 +11,14 @@ const steps = {
 export const onboardingCopy = {
   title: '처음 하는 사람 안내', next: '다음', skip: '건너뛰기', done: '완료',
   restart: '처음 안내 다시 보기', guest: '가입하면 3단계 안내로 첫 주문을 도와드립니다',
+  filled: "체결됐습니다. 아래 '내 체결'에서 확인하세요",
 } as const
 
 export type OnboardingStep = keyof typeof steps
-export type OnboardingState = { userId: string; step: OnboardingStep | 'done'; orderId?: string }
+export type OnboardingState = { userId: string; step: OnboardingStep | 'done'; orderId?: string; filled?: boolean }
 
 const doneInSession = new Set<string>()
+export const resetOnboardingSessionForTests = () => doneInSession.clear()
 const storageKey = (userId: string) => `hoga.onboarding.${userId}`
 
 export function initialOnboarding(userId: string): OnboardingState {
@@ -30,16 +32,18 @@ export function saveOnboarding(userId: string) {
   catch { doneInSession.add(userId) }
 }
 
-export function Onboarding({ step, market, ready, next, finish }: {
-  step: OnboardingStep; market: RefObject<HTMLDivElement | null>; ready: boolean; next: () => void; finish: () => void
+export function Onboarding({ step, market, ready, filled, heading, next, finish }: {
+  step: OnboardingStep; market: RefObject<HTMLDivElement | null>; ready: boolean; filled?: boolean; heading: RefObject<HTMLHeadingElement | null>; next: () => void; finish: () => void
 }) {
   useEffect(() => {
     if (ready) market.current?.querySelector(`[data-onboarding-target="${step}"]`)?.scrollIntoView?.({ block: 'nearest' })
   }, [market, ready, step])
   const { number, title, text } = steps[step]
   return <section className="panel onboarding" aria-labelledby="onboarding-heading">
-    <h2 id="onboarding-heading">{onboardingCopy.title}</h2>
-    <p aria-live="polite"><strong>{number}/3 · {title}</strong><br />{text}</p>
+    <h2 id="onboarding-heading" ref={heading} tabIndex={-1}>{onboardingCopy.title}</h2>
+    <p aria-live="polite"><strong>{number}/3 · {title}</strong></p>
+    <p>{text}</p>
+    {step === 'fill' && filled && <p className="success">{onboardingCopy.filled}</p>}
     <div className="row onboarding-actions">
       {step === 'fill' ? <button type="button" onClick={finish}>{onboardingCopy.done}</button> :
         <button type="button" onClick={next}>{onboardingCopy.next}</button>}

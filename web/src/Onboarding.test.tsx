@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from './App'
+import { resetOnboardingSessionForTests } from './Onboarding'
 import type { AccountTrade, Messages } from './api/contract'
 import fixture from './api/fixtures/contract-v02.json'
 import members from './api/fixtures/contract-v05.json'
@@ -9,9 +10,10 @@ import { MockMemberSource } from './api/mockMemberSource'
 import { ServerMarketSource } from './api/serverMarketSource'
 
 vi.mock('./CandleChart', () => ({ CandleChart: () => <div className="chart" /> }))
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); resetOnboardingSessionForTests() })
 
 const guideName = '처음 하는 사람 안내'
+const filledMessage = "체결됐습니다. 아래 '내 체결'에서 확인하세요"
 const guide = () => screen.getByRole('region', { name: guideName })
 const guideButton = (name: string) => fireEvent.click(within(guide()).getByRole('button', { name }))
 const key = (id: string) => `hoga.onboarding.${id}`
@@ -49,10 +51,10 @@ async function serverMember(instant = false) {
   const result = render(<App source={source} />)
   emit('bookSnapshot', book)
   await screen.findByRole('table', { name: '내 체결 내역' })
-  return { ...result, emit, fill: () => { trades = [trade, ...trades]; emit('accountUpdate', account) } }
+  return { ...result, emit, fill: (item: AccountTrade) => { trades = [item, ...trades]; emit('accountUpdate', account) } }
 }
 
-test('첫 시장 방문에서 호가창을 강조하고, 호가 선택과 접수 후 새 내 체결에만 안내를 끝낸다', async () => {
+test('첫 시장 방문에서 호가창을 강조하고, 호가 선택과 접수 후 다른 내 주문의 새 체결도 알린다', async () => {
   const scrolled: (string | null)[] = []
   const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value(this: Element) { scrolled.push(this.getAttribute('data-onboarding-target')) } })
@@ -61,6 +63,7 @@ test('첫 시장 방문에서 호가창을 강조하고, 호가 선택과 접수
     const active = () => Array.from(container.querySelectorAll('[data-onboarding-target]'), (el) => el.getAttribute('data-onboarding-target'))
     expect(guide().textContent).toContain('1/3 · 호가창 읽기')
     expect(active()).toEqual(['book'])
+    expect(guide().querySelector('[aria-live]')?.textContent).toBe('1/3 · 호가창 읽기')
     fireEvent.click(within(container.querySelector('.order-book') as HTMLElement).getAllByRole('button')[0])
     expect((screen.getByLabelText('가격(원)') as HTMLInputElement).value).not.toBe('')
     expect(guide().textContent).toContain('2/3 · 지정가 주문')
@@ -74,24 +77,43 @@ test('첫 시장 방문에서 호가창을 강조하고, 호가 선택과 접수
     expect(guide().textContent).toContain('3/3 · 체결 확인')
     expect(active()).toEqual(['fill', 'fill', 'fill'])
     expect(scrolled).toEqual(['book', 'order', 'fill'])
+    expect(within(guide()).queryByText(filledMessage)).toBeNull()
     emit('trade', fixture.trade as Messages['trade'])
-    expect(guide()).toBeDefined()
-    fill()
-    await waitFor(() => expect(screen.queryByRole('region', { name: guideName })).toBeNull())
-    expect(active()).toEqual([])
-    expect(localStorage.getItem(key(members.profile.id))).toBe('done')
+    expect(within(guide()).queryByText(filledMessage)).toBeNull()
+    fill({ ...history, logicalTimeMs: 5_000 })
+    await within(guide()).findByText(filledMessage)
+    expect(active()).toEqual(['fill', 'fill', 'fill'])
+    expect(localStorage.getItem(key(members.profile.id))).toBeNull()
   } finally {
     if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original)
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
   }
 })
 
-test('주문 접수 직후의 즉시 체결도 완료 처리한다', async () => {
-  await serverMember(true)
+test('즉시 체결은 3단계에 표시되고 완료를 누른 뒤에만 저장하고 시세 요약으로 이동한다', async () => {
+  const { container } = await serverMember(true)
   guideButton('다음')
+  expect(guide().textContent).toContain('2/3 · 지정가 주문')
   fireEvent.click(screen.getByRole('button', { name: '매수 주문' }))
-  await waitFor(() => expect(screen.queryByRole('region', { name: guideName })).toBeNull())
+  await within(guide()).findByText(filledMessage)
+  expect(guide().querySelector('[aria-live]')?.textContent).toBe('3/3 · 체결 확인')
+  expect(localStorage.getItem(key(members.profile.id))).toBeNull()
+  guideButton('완료')
+  expect(screen.queryByRole('region', { name: guideName })).toBeNull()
+  expect(container.querySelector('[data-onboarding-target]')).toBeNull()
   expect(localStorage.getItem(key(members.profile.id))).toBe('done')
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: '시세 요약' }))
+})
+
+test('앞 단계에서 생긴 내 체결도 기억하되 수동으로 3단계에 들어갈 때 표시한다', async () => {
+  const { fill } = await serverMember()
+  fill({ ...history, logicalTimeMs: 5_000 })
+  await screen.findByText('09:00:05')
+  expect(guide().textContent).toContain('1/3 · 호가창 읽기')
+  expect(within(guide()).queryByText(filledMessage)).toBeNull()
+  guideButton('다음')
+  guideButton('다음')
+  expect(within(guide()).getByText(filledMessage)).toBeDefined()
 })
 
 test('건너뛰기는 같은 회원의 재마운트에만 저장된다', async () => {
@@ -100,6 +122,7 @@ test('건너뛰기는 같은 회원의 재마운트에만 저장된다', async (
   await screen.findByRole('region', { name: guideName })
   guideButton('건너뛰기')
   expect(localStorage.getItem(key('skip'))).toBe('done')
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: '시세 요약' }))
   first.unmount()
   const second = render(<App source={source} />)
   await screen.findByText('안내 회원')
@@ -118,6 +141,7 @@ test('회원 메뉴의 다시 보기는 다른 탭에서 시장으로 돌아와 
   fireEvent.click(member)
   fireEvent.click(screen.getByRole('button', { name: '처음 안내 다시 보기' }))
   expect(screen.getByRole('button', { name: '시장 화면', pressed: true })).toBeDefined()
+  expect(document.activeElement).toBe(within(guide()).getByRole('heading', { name: guideName }))
   expect(guide().textContent).toContain('1/3')
   guideButton('다음')
   guideButton('다음')
@@ -153,10 +177,14 @@ test('모바일 재배치에 필요한 단일 패널 구조와 주문 키보드�
   const lastRound = await screen.findByRole('region', { name: '지난 라운드 결과' })
   const summary = screen.getByRole('region', { name: '시세 요약' })
   expect(lastRound.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  const classes = (selector: string) => [...(container.querySelector(selector)?.children ?? [])].map((el) => [...el.classList].at(-1))
-  expect(classes('.market')).toEqual(['order-book', 'market-stack', 'member-stack'])
-  expect(classes('.market-stack')).toEqual(['market-chart', 'recent-trades', 'market-news'])
-  expect(classes('.member-stack')).toEqual(['panel', 'order-entry', 'member-orders', 'member-trades', 'member-explanation'])
+  const expectClasses = (selector: string, names: string[]) => {
+    const children = container.querySelector(selector)?.children
+    expect(children?.length).toBe(names.length)
+    names.forEach((name, index) => expect(children?.[index].classList.contains(name)).toBe(true))
+  }
+  expectClasses('.market', ['order-book', 'market-stack', 'member-stack'])
+  expectClasses('.market-stack', ['market-chart', 'recent-trades', 'market-news'])
+  expectClasses('.member-stack', ['panel', 'order-entry', 'member-orders', 'member-trades', 'member-explanation'])
   expect(screen.getByRole('region', { name: '내 계좌' }).parentElement?.classList.contains('member-stack')).toBe(true)
   for (const label of ['가격(원)', '수량(주)']) expect(screen.getByLabelText(label).getAttribute('inputmode')).toBe('numeric')
   expect(screen.getByRole('button', { name: '매수 주문' }).classList.contains('primary')).toBe(true)

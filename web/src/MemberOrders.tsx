@@ -42,10 +42,10 @@ export function MemberOrders({ source, book, price, onPrice, example = 0, showAc
   useEffect(() => {
     const current = trades.value, previous = priorTrades.current
     priorTrades.current = current
-    if (onboardingStep !== 'fill' || !current) return
+    if (!onboardingStep || !onFill || !current) return
     // 즉시 체결은 접수 응답 전에 조회됐을 수 있다. 이때는 접수된 주문 ID로 확인한다.
     if ((onboardingOrderId && current.some(({ orderId }) => orderId === onboardingOrderId)) ||
-        (previous && hasNewTrade(previous, current))) onFill?.()
+        (previous && hasNewTrade(previous, current))) onFill()
   }, [trades.value, onboardingStep, onboardingOrderId, onFill])
   const [side, setSide] = useState<Side>('Buy')
   const [quantity, setQuantity] = useState(example ? '10' : '100')
