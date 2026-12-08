@@ -19,7 +19,7 @@ import { useGameClock } from './useGameClock'
 
 function RoundCountdown() {
   const now = useGameClock(1000)
-  return <div className="round-countdown" role="timer" aria-label="라운드 종료까지" title="서울 05:00 기준 (임의 지정)"><span>라운드 종료까지</span><b>{formatRoundRemaining(roundRemainingMs(now))}</b></div>
+  return <div className="round-countdown" role="timer" aria-label="라운드 종료까지" title="서울 05:00 기준"><span>라운드 종료까지</span><b>{formatRoundRemaining(roundRemainingMs(now))}</b></div>
 }
 
 const connectionLabels: Record<MarketConnection, string> = {
@@ -44,12 +44,38 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [user, setUser] = useState<User | null>()
   const [summaryState, setSummaryState] = useState<{ user: User; source: MemberSource; data: MySummary | null }>()
   const summary = user && summaryState?.user === user && summaryState.source === source ? summaryState.data : null
+  const [roundChange, setRoundChange] = useState(0)
   useEffect(() => {
-    if (!user) return
+    if (!user || !source.getMySummary) return
+    let boundaryTimer: ReturnType<typeof setTimeout>
+    function scheduleBoundary() {
+      boundaryTimer = setTimeout(() => {
+        setRoundChange((count) => count + 1)
+        scheduleBoundary()
+      }, roundRemainingMs(Date.now()))
+    }
+    scheduleBoundary()
+    return () => clearTimeout(boundaryTimer)
+  }, [source, user])
+  useEffect(() => {
+    if (!user || !source.getMySummary) return
+    const summaryUser = user
+    const readSummary = source.getMySummary.bind(source)
     let live = true
-    void source.getMySummary?.().then((data) => { if (live) setSummaryState({ user, source, data }) }, () => { if (live) setSummaryState({ user, source, data: null }) })
-    return () => { live = false }
-  }, [source, user, resetCount])
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    async function load(retriesLeft: number) {
+      try {
+        const data = await readSummary()
+        if (live) setSummaryState({ user: summaryUser, source, data })
+      } catch {
+        if (!live) return
+        setSummaryState({ user: summaryUser, source, data: null })
+        if (retriesLeft > 0) retryTimer = setTimeout(() => void load(retriesLeft - 1), 30_000)
+      }
+    }
+    void load(3)
+    return () => { live = false; clearTimeout(retryTimer) }
+  }, [source, user, resetCount, roundChange])
   const [sessionError, setSessionError] = useState('')
   const [sessionRetry, retrySession] = useState(0)
   const [auth, setAuth] = useState<AuthMode>()

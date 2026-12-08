@@ -26,7 +26,7 @@ function RoundResult({ userId, result }: { userId: string; result: LastRound }) 
   }
   const { round, rank, returnBp, roundPoints, rankBonus, tierBefore, tierAfter } = result
   return <section className="panel last-round" aria-labelledby="last-round-title">
-    <div className="row last-round-heading"><h2 id="last-round-title">어제 결과</h2><button onClick={close}>닫기</button></div>
+    <div className="row last-round-heading"><h2 id="last-round-title">지난 라운드 결과</h2><button onClick={close}>닫기</button></div>
     <p>{round} · {rank}위 · 수익률 {formatReturn(returnBp)}</p>
     <p>라운드 점수 {roundPoints + rankBonus}점{rankBonus > 0 && ` (보너스 +${rankBonus})`}</p>
     <p>등급 {tierName(tierBefore)}{tierBefore === tierAfter ? ' 유지' : ` → ${tierName(tierAfter)}`}</p>
