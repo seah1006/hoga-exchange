@@ -17,6 +17,8 @@
 - `web/`에서 `$env:npm_config_script_shell=(Get-Command pwsh).Source; $env:NODE_OPTIONS='--no-experimental-webstorage'` 적용. `npm run lint` 경고 0, `npm run build` 성공(89 모듈, 기존 SignalR PURE 주석 경고 2건), `npx vitest run` 15파일 124개 통과.
 - `git diff --check` 통과. REVIEW_GUIDE 기준 자체 점검: 비밀값 패턴, 신규 서버 `double`/`float`/`decimal`, 엔진·저널·G05 겹침 파일, 패키지/락파일 변경 0. 독립 2단계 리뷰는 병합 작업 범위로 남겼다.
 
+- 리뷰 반영: 역발상 문구를 마감 평가 손익 기준으로 정정(서버 판정 변경 없음), 사용자 ID 변경·세션 만료 시 내 기록을 시장으로 초기화하고 회귀 테스트 1개 추가. 화면 lint 경고 0, build 성공(기존 SignalR 경고 2건), Vitest 15파일 125개 통과.
+
 ## 미검증 / 제안
 
 - 실제 브라우저/실서버 연결, 운영 DB 마이그레이션·다운그레이드, 파일 시스템상의 실제 저널 이동 실패 재현, 부하 검증은 수행하지 않았다. 임시 SQLite에서 이전 시즌 스키마의 서버 시작·정방향 마이그레이션, 저장 실패·재시도와 생 세대의 업적 비노출은 테스트했다.

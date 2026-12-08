@@ -47,6 +47,36 @@ test('비로그인 메뉴를 숨기고 로그아웃 시 개인 기록을 내린�
   expect(screen.getByRole('button', { name: '시장 화면', pressed: true })).toBeDefined()
 })
 
+test('계정 전환과 세션 만료 뒤에는 내 기록을 자동으로 열지 않는다', async () => {
+  const first = new MockMemberSource(42, 0.01)
+  const second = new MockMemberSource(42, 0.01)
+  const expired = new MockMemberSource(42, 0.01)
+  const join = (source: MockMemberSource, nickname: string, email: string) =>
+    source.register({ nickname, email, password: crypto.randomUUID() })
+  await join(first, '첫 회원', 'first-record@example.invalid')
+  await join(second, '준비 회원', 'setup-record@example.invalid')
+  await join(second, '다음 회원', 'next-record@example.invalid')
+  const { rerender } = render(<App source={first} />)
+
+  fireEvent.click(await screen.findByRole('button', { name: '내 기록' }))
+  await screen.findByRole('heading', { name: '내 기록' })
+  rerender(<App source={second} />)
+  await screen.findByText('다음 회원')
+  expect(screen.getByRole('button', { name: '시장 화면', pressed: true })).toBeDefined()
+  expect(screen.queryByRole('heading', { name: '내 기록' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '내 기록' }))
+  await screen.findByRole('img', { name: '라운드 점수 막대 그래프' })
+
+  rerender(<App source={expired} />)
+  await screen.findByRole('button', { name: '로그인' })
+  expect(screen.queryByRole('button', { name: '내 기록' })).toBeNull()
+  rerender(<App source={first} />)
+  const record = await screen.findByRole('button', { name: '내 기록', pressed: false })
+  expect(record).toBeDefined()
+  expect(screen.getByRole('button', { name: '시장 화면', pressed: true })).toBeDefined()
+  expect(screen.queryByRole('heading', { name: '내 기록' })).toBeNull()
+})
+
 test('지난 결과 카드에는 새 업적이 있을 때만 이름을 표시한다', async () => {
   const source = new MockMemberSource(42, 0.01)
   await source.register({ nickname: '카드 회원', email: 'record-card@example.invalid', password: crypto.randomUUID() })

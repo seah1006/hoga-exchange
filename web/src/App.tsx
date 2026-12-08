@@ -84,23 +84,30 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [logoutBusy, setLogoutBusy] = useState(false)
   const profileMenu = useRef<HTMLDetailsElement>(null)
   const sessionVersion = useRef(0)
+  const activeUserId = useRef<string>(undefined)
+  const updateUser = useCallback((next: User | null) => {
+    if (activeUserId.current !== next?.id) {
+      activeUserId.current = next?.id
+      setView((current) => current === 'record' ? 'market' : current)
+    }
+    setUser(next)
+  }, [])
   useEffect(() => {
     let live = true
     const version = sessionVersion.current
     const isCurrent = () => live && version === sessionVersion.current
     void source.refreshCsrf().catch(() => { /* 다음 변경 요청에서 재시도한다. */ })
-    void source.getMe().then((profile) => { if (isCurrent()) { setUser(profile); setSessionError('') } }, (error) => { if (isCurrent()) { setUser(null); setSessionError(authError(error)) } })
+    void source.getMe().then((profile) => { if (isCurrent()) { updateUser(profile); setSessionError('') } }, (error) => { if (isCurrent()) { updateUser(null); setSessionError(authError(error)) } })
     return () => { live = false }
-  }, [source, sessionRetry])
+  }, [source, sessionRetry, updateUser])
   function changed(next: User | null) {
     sessionVersion.current++
     if (profileMenu.current) profileMenu.current.open = false
-    if (!next) setView((current) => current === 'record' ? 'market' : current)
     if (!next?.isAdmin) {
       setView((current) => current === 'ops' || current === 'demo' ? 'market' : current)
       setDemoOpened(false); setDemoUnavailable(false)
     }
-    setUser(next); setSessionError(''); setPrice(''); setOrderExample(0)
+    updateUser(next); setSessionError(''); setPrice(''); setOrderExample(0)
   }
   async function logout() {
     if (logoutBusy) return
