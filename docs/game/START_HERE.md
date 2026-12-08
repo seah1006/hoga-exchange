@@ -19,9 +19,9 @@
 | `main`, `dev/service` | `31d8262` (12/08 메모리 조치 기록까지) |
 | 발표 버전 | 태그 `presentation-v1`. 12/10 발표 |
 | 공개 서버 | 이미지 `hoga-exchange:be6ba2d-20261207050406670`, healthz 200, 메모리 한도 256MiB, 힙 176MiB |
-| 게임 구현 | **G01~G05 완료(12/09 새벽, 사용자 지시로 웨이브 1 전에 진행)**: 라운드 점수·마감 VWAP, 시즌·등급·API(계약 v0.8), 호가전쟁 화면, 업적·내 기록(v0.8.1), 오늘의 장세·장중 뉴스(v0.8.2, `Game:Moods` 기본 꺼짐). 리뷰 `docs/reviews/REVIEW-G01.md`, `REVIEW-G02-G03.md`, `REVIEW-G04-G05.md`. 다음은 G06 |
+| 게임 구현 | **G01~G06 완료(12/09 새벽, 사용자 지시로 웨이브 1 전에 진행, `dev/game`에만, 배포 안 함)**: 라운드 점수·마감 VWAP, 시즌·등급·API(계약 v0.8), 호가전쟁 화면, 업적·내 기록(v0.8.1), 오늘의 장세·장중 뉴스(v0.8.2, `Game:Moods` 기본 꺼짐), 처음 안내·모바일. 리뷰 `docs/reviews/REVIEW-G01.md`, `REVIEW-G02-G03.md`, `REVIEW-G04-G05.md`, `REVIEW-G06.md`. G07(종목 여러 개)은 별도 ADR 후보라 안 함 |
 | 학교 PC 웨이브 1 | TASK-014(시장 루프), TASK-015(주문 멱등 키), TASK-003C(저널), TASK-016W(화면) 브랜치 **미push** |
-| 테스트 | main: .NET 218개, 화면 87개 / dev/game: .NET 290개, 화면 129개, 빌드 경고 0 |
+| 테스트 | main: .NET 218개, 화면 87개 / dev/game: .NET 290개, 화면 137개, 빌드 경고 0 |
 
 ## 3. 순서 (지키기)
 
@@ -29,7 +29,8 @@
 2. 발표 뒤 학교 PC에서 웨이브 1 브랜치를 push → **TASK-G00**: 웨이브 1을 `dev/service`에 병합하고 `dev/game`을 그 위로 rebase. 게임 작업이 `MarketLoop.cs`·`Accounts/MarketEndpoints.cs`·`web/src/`를 같이 건드리므로 순서를 바꾸면 충돌이 커진다.
 3. 공개 서버 `.env`의 `HOGA_DEMO_TOOLS=false`로 바꿔 재기동(시연 기능 끄기).
 4. **메모리 근본 수정**(앱 메모리가 그날 거래량에 비례해 늘고 05:00 초기화로만 줄어듦, 30배속에서 분당 약 9MiB). G05(장세·뉴스)보다 먼저.
-5. G01 → G02 → G03 순서로 구현(첫 공개 목표). 골목장부(12/14 발표)와 겹치므로 본격 구현은 12/14 뒤.
+5. (12/09 갱신) G01~G06은 이미 `dev/game`에 있다. G00 때 웨이브 1과의 충돌이 `MarketLoop.cs`·`web/src/App.tsx`·`serverMarketSource.ts`·`contract.ts`에서 생길 수 있다. G00 뒤 전체 테스트와 로컬 화면 확인을 다시 한다.
+6. 게임 배포 때 `Game:SeasonStartRound`를 배포 다음 라운드 날짜로 설정(첫 시즌 = G03 배포 즉시). `Game:Moods`는 4번 메모리 수정과 같은 조건 한 라운드 비교 뒤에 켠다.
 
 ## 4. G01 전 결정 (2026-12-08 밤 사용자 답)
 
