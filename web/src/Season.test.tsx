@@ -29,7 +29,7 @@ test('시즌 기간, 상위 50명과 내 점수·등급·다음 등급까지 점
   expect(table.getAllByRole('row')).toHaveLength(51)
   expect(screen.getByText(/내 시즌 점수 42점 · 동전주 · 다음 등급까지 8점/)).toBeDefined()
   expect(screen.getByText(/2026-12-07 ~ 2026-12-13/)).toBeDefined()
-  expect(screen.getByText(/등급 기준표/).closest('details')?.open).toBe(false)
+  expect(screen.getByText('등급 기준표').closest('details')?.open).toBe(false)
 })
 
 test('다음 등급이 없으면 최고 등급을 표시한다', async () => {
@@ -43,6 +43,8 @@ test('지난 시즌을 선택하면 확정 순위표를 조회한다', async () 
   load.mockResolvedValueOnce({ ...season, season: '2026-W49', entries: [{ ...season.entries[0], nickname: '지난 시즌 우승자' }] })
   fireEvent.change(screen.getByLabelText('조회할 시즌'), { target: { value: '2026-W49' } })
   expect(await screen.findByText('지난 시즌 우승자')).toBeDefined()
+  expect(screen.getByText('최종 점수 42점 · 동전주')).toBeDefined()
+  expect(screen.queryByText(/다음 등급까지|최고 등급/)).toBeNull()
   expect(load.mock.calls).toEqual([[undefined], ['2026-W49']])
 })
 

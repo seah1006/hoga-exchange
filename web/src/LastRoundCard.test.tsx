@@ -4,7 +4,7 @@ import type { LastRound } from './api/contract'
 import { LastRoundCard } from './LastRoundCard'
 
 const result: LastRound = { round: '2026-12-08', rank: 1, returnBp: 250, roundPoints: 32, rankBonus: 15, tierBefore: 'coin', tierAfter: 'small' }
-const card = () => screen.queryByRole('region', { name: '어제 결과' })
+const card = () => screen.queryByRole('region', { name: '지난 라운드 결과' })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear() })
 
 test('결과를 표시하고 닫은 라운드만 사용자 ID로 저장한다', () => {
