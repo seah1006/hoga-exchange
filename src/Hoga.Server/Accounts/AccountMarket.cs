@@ -103,6 +103,8 @@ internal sealed partial class MarketLoop
     }
     private async Task<bool> SaveRound(DateTimeOffset now)
     {
+        var closeLogicalMs = LogicalNow();
+        var valuationPrice = _ledger.ClosingPrices.Vwap(closeLogicalMs, _engine.DynamicReferencePrice);
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
         try
@@ -110,11 +112,14 @@ internal sealed partial class MarketLoop
             await using var transaction = await db.Database.BeginTransactionAsync(_stopping);
             // A staged result for the live generation is hidden by read APIs until rotation succeeds.
             await db.Rounds.Where(r => r.Generation == Generation).ExecuteDeleteAsync(_stopping);
-            var standings = _ledger.Standings(_engine.DynamicReferencePrice);
-            var names = await db.Users.Select(u => new { u.Id, u.Nickname }).ToDictionaryAsync(u => u.Id, u => u.Nickname, _stopping);
+            var standings = _ledger.Standings(valuationPrice);
+            var members = await db.Users.Select(u => new { u.Id, u.Nickname, u.IsDemo }).ToDictionaryAsync(u => u.Id, _stopping);
+            var scores = RoundScoring.Calculate(standings, id => IsDemoOwner(id) || members.GetValueOrDefault(id)?.IsDemo == true);
             var result = new RoundResult { Generation = Generation, Round = _round, EndedAtUtc = now.UtcDateTime,
+                ValuationPrice = valuationPrice,
                 Entries = standings.Select((a, i) => new RoundEntry(Generation, i + 1, a.Id,
-                    names.GetValueOrDefault(a.Id, Members.DeletedNickname), a.ReturnBp, a.Valuation)).ToList() };
+                    members.GetValueOrDefault(a.Id)?.Nickname ?? Members.DeletedNickname, a.ReturnBp, a.Valuation,
+                    a.TradeCount, scores[i].RoundPoints, scores[i].RankBonus)).ToList() };
             db.Rounds.Add(result);
             await db.SaveChangesAsync(_stopping);
             await transaction.CommitAsync(_stopping);

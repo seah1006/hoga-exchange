@@ -14,9 +14,11 @@ internal sealed class RoundResult
     public string Generation { get; set; } = null!;
     public string Round { get; set; } = null!;
     public DateTime EndedAtUtc { get; set; }
+    public long ValuationPrice { get; set; }
     public List<RoundEntry> Entries { get; set; } = [];
 }
-internal sealed record RoundEntry(string Generation, int Rank, string MemberId, string Nickname, long ReturnBp, long Valuation);
+internal sealed record RoundEntry(string Generation, int Rank, string MemberId, string Nickname, long ReturnBp, long Valuation,
+    int TradeCount, int RoundPoints, int RankBonus);
 internal sealed class MarketDb(DbContextOptions<MarketDb> options) : IdentityDbContext<Member>(options)
 {
     public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();

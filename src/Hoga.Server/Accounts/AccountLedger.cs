@@ -9,7 +9,7 @@ internal sealed record AccountSnapshot(string Round, long Cash, long CashOnHold,
 internal sealed record AccountOrder(string OrderId, string Side, long Price, long Quantity, long FilledQuantity,
     long RemainingQuantity, string Status, long CreatedAtMs);
 internal sealed record AccountTrade(string OrderId, string Side, long Price, long Quantity, long LogicalTimeMs);
-internal sealed record RankCandidate(string Id, long FirstSequence, long ReturnBp, long Valuation);
+internal sealed record RankCandidate(string Id, long FirstSequence, long ReturnBp, long Valuation, int TradeCount = 0);
 
 // Owned by the market loop. Apply is also the sole entry point during replay.
 internal sealed class AccountLedger(long initialCash, long initialShares, long basePrice)
@@ -18,6 +18,8 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
     private readonly Dictionary<string, Balance> _accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Entry> _open = new(StringComparer.Ordinal);
     private readonly long _initialValue = checked(initialCash + initialShares * basePrice);
+
+    internal ClosingPriceWindow ClosingPrices { get; } = new();
 
     // Legacy public orders and bots are external liquidity, not funded member accounts.
     private static bool Member(string id) => id.StartsWith("u-", StringComparison.Ordinal);
@@ -71,6 +73,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
             if (e is Trade trade)
             {
                 var at = trade.HasAggressor ? command.LogicalTimeMs : auction!.AtMs;
+                ClosingPrices.Add(at, trade.Price, trade.Quantity);
                 Settle(trade.BuyOrderId, trade, at);
                 Settle(trade.SellOrderId, trade, at);
             }
@@ -115,6 +118,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
                 else { balance.ShareHold -= t.Quantity; balance.Cash += t.Price * t.Quantity; }
                 entry.Remaining -= t.Quantity;
                 entry.Filled += t.Quantity;
+                balance.TradeCount++;
             }
             if (entry.Remaining == 0) _open.Remove(id);
             Push(balance.Trades, new(id, source.Side.ToString(), t.Price, t.Quantity, at));
@@ -155,7 +159,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
     public RankCandidate[] Standings(long price) => _accounts.Where(a => a.Value.First > 0).Select(a =>
     {
         var snapshot = Snapshot(a.Value, "", price);
-        return new RankCandidate(a.Key, a.Value.First, snapshot.ReturnBp, snapshot.Valuation);
+        return new RankCandidate(a.Key, a.Value.First, snapshot.ReturnBp, snapshot.Valuation, a.Value.TradeCount);
     }).OrderByDescending(a => a.ReturnBp).ThenBy(a => a.FirstSequence).ToArray();
 
     // Read-created untouched balances cannot appear in the command journal: omit them from the hash.
@@ -164,7 +168,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
         initialCash, initialShares, basePrice,
         accounts = _accounts.Where(a => a.Value.First != 0).OrderBy(a => a.Key, StringComparer.Ordinal)
             .Select(a => new { a.Key, a.Value.First, a.Value.Cash, a.Value.CashHold, a.Value.Shares, a.Value.ShareHold,
-                orders = a.Value.Orders.Select(o => o.View(false)), a.Value.Trades }),
+                orders = a.Value.Orders.Select(o => o.View(false)), a.Value.Trades, a.Value.TradeCount }),
         open = _open.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => new { a.Value.Source, a.Value.Remaining })
     })));
 
@@ -176,6 +180,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
     private sealed class Balance(long cash, long shares)
     {
         public long Cash = cash, CashHold, Shares = shares, ShareHold, First;
+        public int TradeCount;
         public Queue<Entry> Orders { get; } = new();
         public Queue<AccountTrade> Trades { get; } = new();
     }
