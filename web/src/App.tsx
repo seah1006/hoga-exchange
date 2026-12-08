@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BookSnapshot, Candle, DemoState, MySummary, Trade, User } from './api/contract'
+import type { BookSnapshot, Candle, DemoState, MarketMood, MarketNews, MySummary, Trade, User } from './api/contract'
+import { MarketMoodBadge, MarketNewsList, MarketNewsNotice } from './MarketNews'
 import type { MarketConnection, MemberSource } from './api/marketSource'
 import { CandleChart } from './CandleChart'
 import { OrderBook, TradeList, ViBanner } from './MarketPanels'
@@ -37,6 +38,10 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [price, setPrice] = useState('')
   const [view, setView] = useState<'market' | 'comparison' | 'ranking' | 'season' | 'privacy' | 'ops' | 'demo'>('market')
   const [demo, setDemo] = useState<DemoState>()
+  const [moodState, setMoodState] = useState<{ source: MemberSource; mood: MarketMood }>()
+  const [newsNotice, setNewsNotice] = useState<{ source: MemberSource; news: MarketNews }>()
+  const mood = moodState?.source === source ? moodState.mood : undefined
+  const notice = newsNotice?.source === source && newsNotice.news.round === mood?.round ? newsNotice.news : undefined
   const [demoOpened, setDemoOpened] = useState(false)
   const [demoUnavailable, setDemoUnavailable] = useState(false)
   const [orderExample, setOrderExample] = useState(0)
@@ -114,15 +119,34 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     const clearMarket = () => {
       clearHistory(); setPrice(''); setOrderExample(0); setResetCount((count) => count + 1)
     }
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined
+    let moodState: MarketMood | undefined
+    const clearNotice = () => { clearTimeout(noticeTimer); setNewsNotice(undefined) }
+    const clearMood = () => { moodState = undefined; setMoodState(undefined); clearNotice() }
     const unsubscribeConnection = source.subscribeConnection?.((status) => {
-      if (status === 'syncing') { clearHistory(); awaitingFirstSnapshot = true }
+      if (status === 'syncing') { clearHistory(); clearMood(); awaitingFirstSnapshot = true }
       setConnection(status)
     })
     const unsubscribe = source.subscribe((message) => {
       if (message.type === 'demoState') setDemo(message.data)
+      if (message.type === 'marketMood') {
+        moodState = message.data
+        setMoodState({ source, mood: moodState })
+        clearNotice()
+      }
+      if (message.type === 'marketNews') {
+        const news = message.data
+        if (news.round === moodState?.round && !moodState.news.some((item) => item.atLogicalMs === news.atLogicalMs)) {
+          moodState = { ...moodState, news: [...moodState.news, news] }
+          setMoodState({ source, mood: moodState })
+          clearTimeout(noticeTimer)
+          setNewsNotice({ source, news })
+          noticeTimer = setTimeout(() => setNewsNotice(undefined), 5_000)
+        }
+      }
       if (message.type === 'marketReset') {
         lastBookSeq = undefined
-        setBook(undefined); clearMarket()
+        setBook(undefined); clearMarket(); clearMood()
       }
       if (message.type === 'bookSnapshot') {
         if (awaitingFirstSnapshot && lastBookSeq !== undefined && message.data.seq < lastBookSeq) clearMarket()
@@ -140,7 +164,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
         return server ? next : next.slice(-60)
       })
     })
-    return () => { unsubscribeConnection?.(); unsubscribe() }
+    return () => { unsubscribeConnection?.(); unsubscribe(); clearTimeout(noticeTimer) }
   }, [source, server])
   function goDemo(destination: DemoDestination) {
     if (destination === 'comparison' || destination === 'ranking') { setView(destination); return }
@@ -163,12 +187,13 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {auth && <AuthDialog initial={auth} source={source} close={() => setAuth(undefined)} changed={changed} />}
     {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다</p>}
     <div hidden={view !== 'market'}>
+    {notice && <MarketNewsNotice news={notice} />}
     <LastRoundCard userId={user?.id} result={summary?.lastRound} />
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
-      <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{view === 'market' && <RoundCountdown />}</section>
+      <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
-      <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section><TradeList trades={trades} /></div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} example={orderExample} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
+      <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section><TradeList trades={trades} />{mood && <MarketNewsList news={mood.news} />}</div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} example={orderExample} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
     </> : <p>시세 불러오는 중</p>}
     </div>
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
