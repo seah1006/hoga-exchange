@@ -147,6 +147,7 @@ app.MapDemo();
 app.MapMembers();
 app.MapAccounts();
 app.MapSeasons();
+app.MapMe();
 app.MapGet("/api/state/hash", async (MarketLoop market, CancellationToken abort) => Results.Ok(await market.Hash(abort)));
 app.MapGet("/api/experiments/summary", (ExperimentSummaryFile summary) =>
 {

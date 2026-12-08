@@ -20,6 +20,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
     private readonly long _initialValue = checked(initialCash + initialShares * basePrice);
 
     internal ClosingPriceWindow ClosingPrices { get; } = new();
+    internal long InitialValue => _initialValue;
 
     // Legacy public orders and bots are external liquidity, not funded member accounts.
     private static bool Member(string id) => id.StartsWith("u-", StringComparison.Ordinal);
@@ -52,7 +53,13 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
             if (balance.First == 0) balance.First = order.Sequence;
             var entry = new Entry(order);
             Push(balance.Orders, entry);
-            if (events.Any(e => e is OrderRejected)) { entry.Rejected = true; entry.Remaining = 0; }
+            if (events.OfType<OrderRejected>().FirstOrDefault() is { } rejected)
+            {
+                entry.Rejected = true;
+                entry.Remaining = 0;
+                if (rejected.Reason is RejectReason.AboveUpperLimit or RejectReason.BelowLowerLimit)
+                    balance.Achievements |= AchievementSignals.PriceLimit;
+            }
             else
             {
                 if (Check(order) is not null) throw new InvalidDataException("Negative ledger balance while reserving order hold.");
@@ -120,6 +127,11 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
                 entry.Filled += t.Quantity;
                 balance.TradeCount++;
             }
+            if (!t.HasAggressor) balance.Achievements |= AchievementSignals.Auction;
+            else if (command is PlaceLimitOrder aggressor && aggressor.OrderId != id)
+                balance.Achievements |= AchievementSignals.Queue;
+            if (source.Side == Side.Buy && AchievementRules.Discounted(t.Price, basePrice))
+                balance.Achievements |= AchievementSignals.DiscountBuy;
             if (entry.Remaining == 0) _open.Remove(id);
             Push(balance.Trades, new(id, source.Side.ToString(), t.Price, t.Quantity, at));
             changed.Add(source.AccountId);
@@ -154,6 +166,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
         return new(round, b.Cash, b.CashHold, b.Shares, b.ShareHold, _initialValue, price, valuation, pnl,
             checked((long)((Int128)pnl * 10_000 / _initialValue)));
     }
+    internal AchievementSignals Signals(string id) => _accounts.GetValueOrDefault(id)?.Achievements ?? AchievementSignals.None;
     public AccountOrder[] Orders(string id, bool inAuction) => Get(id).Orders.Reverse().Select(o => o.View(inAuction)).ToArray();
     public AccountTrade[] Trades(string id) => Get(id).Trades.Reverse().ToArray();
     public RankCandidate[] Standings(long price) => _accounts.Where(a => a.Value.First > 0).Select(a =>
@@ -168,7 +181,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
         initialCash, initialShares, basePrice,
         accounts = _accounts.Where(a => a.Value.First != 0).OrderBy(a => a.Key, StringComparer.Ordinal)
             .Select(a => new { a.Key, a.Value.First, a.Value.Cash, a.Value.CashHold, a.Value.Shares, a.Value.ShareHold,
-                orders = a.Value.Orders.Select(o => o.View(false)), a.Value.Trades, a.Value.TradeCount }),
+                orders = a.Value.Orders.Select(o => o.View(false)), a.Value.Trades, a.Value.TradeCount, a.Value.Achievements }),
         open = _open.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => new { a.Value.Source, a.Value.Remaining })
     })));
 
@@ -181,6 +194,7 @@ internal sealed class AccountLedger(long initialCash, long initialShares, long b
     {
         public long Cash = cash, CashHold, Shares = shares, ShareHold, First;
         public int TradeCount;
+        public AchievementSignals Achievements;
         public Queue<Entry> Orders { get; } = new();
         public Queue<AccountTrade> Trades { get; } = new();
     }

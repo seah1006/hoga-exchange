@@ -112,16 +112,26 @@ internal sealed partial class MarketLoop
         {
             await using var transaction = await db.Database.BeginTransactionAsync(_stopping);
             // A staged result for the live generation is hidden by read APIs until rotation succeeds.
+            var staged = await db.Rounds.AsNoTracking().SingleOrDefaultAsync(r => r.Generation == Generation, _stopping);
+            if (staged is not null)
+                await AchievementRules.ForRound(db, staged.Round, staged.EndedAtUtc).ExecuteDeleteAsync(_stopping);
             await db.Rounds.Where(r => r.Generation == Generation).ExecuteDeleteAsync(_stopping);
+            var endedAt = now.UtcDateTime;
+            // A frozen clock or successive manual resets can produce the same timestamp on one date.
+            while (await db.Rounds.AnyAsync(r => r.Round == _round && r.EndedAtUtc == endedAt, _stopping))
+                endedAt = endedAt.AddTicks(1);
             var standings = _ledger.Standings(valuationPrice);
             var members = await db.Users.Select(u => new { u.Id, u.Nickname, u.IsDemo }).ToDictionaryAsync(u => u.Id, _stopping);
-            var scores = RoundScoring.Calculate(standings,
-                id => IsDemoOwner(id) || !members.TryGetValue(id, out var member) || member.IsDemo);
-            var result = new RoundResult { Generation = Generation, Round = _round, EndedAtUtc = now.UtcDateTime,
+            bool Excluded(string id)
+                => IsDemoOwner(id) || !members.TryGetValue(id, out var member) || member.IsDemo;
+            var scores = RoundScoring.Calculate(standings, Excluded);
+            var result = new RoundResult { Generation = Generation, Round = _round, EndedAtUtc = endedAt,
                 ValuationPrice = valuationPrice,
                 Entries = standings.Select((a, i) => new RoundEntry(Generation, i + 1, a.Id,
                     members.GetValueOrDefault(a.Id)?.Nickname ?? Members.DeletedNickname, a.ReturnBp, a.Valuation,
                     a.TradeCount, scores[i].RoundPoints, scores[i].RankBonus)).ToList() };
+            var seasonStart = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<SeasonOptions>>().Value.SeasonStartRound;
+            await AchievementRules.Stage(db, result, _ledger, Excluded, seasonStart, _stopping);
             db.Rounds.Add(result);
             await db.SaveChangesAsync(_stopping);
             await transaction.CommitAsync(_stopping);
@@ -148,6 +158,7 @@ internal sealed partial class MarketLoop
                 .ExecuteUpdateAsync(e => e.SetProperty(x => x.Nickname, Members.DeletedNickname), _stopping);
             await db.SeasonResults.Where(e => e.MemberId == id)
                 .ExecuteUpdateAsync(e => e.SetProperty(x => x.Nickname, Members.DeletedNickname), _stopping);
+            await db.Achievements.Where(a => a.MemberId == id).ExecuteDeleteAsync(_stopping);
             if (!(await users.DeleteAsync(user)).Succeeded) return false;
             await transaction.CommitAsync(_stopping);
         }
