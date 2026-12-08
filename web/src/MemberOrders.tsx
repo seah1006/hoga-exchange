@@ -4,6 +4,7 @@ import type { Account, AccountOrder, AccountTrade, BookSnapshot, Explanation, Si
 import type { MemberSource } from './api/marketSource'
 import { AccountPanel, authError, roundNotice } from './Members'
 import { formatPrice, formatQuantity, formatTime } from './format'
+import type { OnboardingStep } from './Onboarding'
 
 const sideText = (side: Side) => side === 'Buy' ? '매수' : '매도'
 const statusLabel: Record<AccountOrder['status'], string> = { Resting: '대기 중', WaitingAuction: '단일가 대기', PartiallyFilled: '부분 체결', Filled: '체결 완료', Cancelled: '취소', Rejected: '거부' }
@@ -15,11 +16,37 @@ const reasons: Record<string, string> = {
 const open = ({ status, remainingQuantity }: AccountOrder) => remainingQuantity > 0 && ['Resting', 'WaitingAuction', 'PartiallyFilled'].includes(status)
 export const maxBuy = (cash: number, price: number) => Number.isSafeInteger(price) && price > 0 ? Math.floor(cash / price) : 0
 
+// 체결 계약에는 별도 ID가 없으므로 같은 주문의 동일 체결도 개수로 비교한다.
+const tradeKey = ({ orderId, side, logicalTimeMs, price, quantity }: AccountTrade) => JSON.stringify([orderId, side, logicalTimeMs, price, quantity])
+function hasNewTrade(previous: AccountTrade[], current: AccountTrade[]) {
+  if (previous === current) return false
+  const counts = new Map<string, number>()
+  for (const trade of previous) {
+    const key = tradeKey(trade)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return current.some((trade) => {
+    const key = tradeKey(trade)
+    const remaining = counts.get(key) ?? 0
+    counts.set(key, remaining - 1)
+    return remaining === 0
+  })
+}
+
 type Data<T> = { value?: T; error: string }
-export function MemberOrders({ source, book, price, onPrice, example = 0, showAccount, online }: { source: MemberSource; book: BookSnapshot; price: string; onPrice: (value: string) => void; example?: number; showAccount: boolean; online: boolean }) {
+export function MemberOrders({ source, book, price, onPrice, example = 0, showAccount, online, onAccepted, onboardingStep, onboardingOrderId, onFill }: { source: MemberSource; book: BookSnapshot; price: string; onPrice: (value: string) => void; example?: number; showAccount: boolean; online: boolean; onAccepted?: (orderId: string) => void; onboardingStep?: OnboardingStep; onboardingOrderId?: string; onFill?: () => void }) {
   const [account, setAccount] = useState<Data<Account>>({ error: '' })
   const [orders, setOrders] = useState<Data<AccountOrder[]>>({ error: '' })
   const [trades, setTrades] = useState<Data<AccountTrade[]>>({ error: '' })
+  const priorTrades = useRef<AccountTrade[]>(undefined)
+  useEffect(() => {
+    const current = trades.value, previous = priorTrades.current
+    priorTrades.current = current
+    if (!onboardingStep || !onFill || !current) return
+    // 즉시 체결은 접수 응답 전에 조회됐을 수 있다. 이때는 접수된 주문 ID로 확인한다.
+    if ((onboardingOrderId && current.some(({ orderId }) => orderId === onboardingOrderId)) ||
+        (previous && hasNewTrade(previous, current))) onFill()
+  }, [trades.value, onboardingStep, onboardingOrderId, onFill])
   const [side, setSide] = useState<Side>('Buy')
   const [quantity, setQuantity] = useState(example ? '10' : '100')
   useEffect(() => { if (example) { setSide('Buy'); setQuantity('10') } }, [example])
@@ -88,7 +115,7 @@ export function MemberOrders({ source, book, price, onPrice, example = 0, showAc
     try {
       const result = await source.placeOrder({ side, price: currentPrice, quantity: count })
       if (!result.accepted) setNotice({ text: `주문 거부: ${reasons[result.reason] ?? '주문 조건을 확인하세요.'}`, error: true, rule: result.ruleId })
-      else { setSelected(result.orderId); setNotice({ text: '주문이 접수되었습니다.' }); refresh.current() }
+      else { setSelected(result.orderId); setNotice({ text: '주문이 접수되었습니다.' }); onAccepted?.(result.orderId); refresh.current() }
     } catch (error) { setNotice({ text: authError(error), error: true }) }
     finally { setBusy(false) }
   }
@@ -103,9 +130,9 @@ export function MemberOrders({ source, book, price, onPrice, example = 0, showAc
     finally { refresh.current(); setBusy(false) }
   }
   const detail = details?.id === selected ? details : undefined
-  return <div className="stack">
+  return <div className="stack member-stack">
     {showAccount && <AccountPanel account={account.value} lastPrice={book.lastPrice} error={account.error} retry={() => refresh.current()} />}
-    <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>
+    <section className="panel order-entry" data-onboarding-target={onboardingStep === 'order' ? 'order' : undefined}><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>
       {!online && <p className="muted">시세 연결 후 주문할 수 있습니다.</p>}
       {!showAccount && account.error && <p role="alert" className="error">{account.error} <button onClick={() => refresh.current()}>다시 시도</button></p>}
       <form noValidate onSubmit={(event) => void submit(event)}>
@@ -118,7 +145,7 @@ export function MemberOrders({ source, book, price, onPrice, example = 0, showAc
       </form>
       {notice && <p className={notice.error ? 'error' : 'success'} role={notice.error ? 'alert' : 'status'}>{notice.text} {notice.rule && <span className="badge">{notice.rule}</span>}</p>}
     </section>
-    <section className="panel"><h2>내 주문</h2>
+    <section className="panel member-orders" data-onboarding-target={onboardingStep === 'fill' ? 'fill' : undefined}><h2>내 주문</h2>
       {orders.error && <p role="alert" className="error">{orders.error} <button onClick={() => refresh.current()}>다시 시도</button></p>}
       {!orders.value && !orders.error && <p role="status">주문 불러오는 중</p>}
       {orders.value?.length === 0 && <p className="muted">접수된 주문이 없습니다.</p>}
@@ -128,13 +155,13 @@ export function MemberOrders({ source, book, price, onPrice, example = 0, showAc
         {open(order) && <button type="button" disabled={busy || !online} aria-label={`${order.orderId} 취소`} onClick={() => void cancel(order.orderId)}>취소</button>}
       </li>)}</ul>
     </section>
-    <section className="panel"><h2>내 체결</h2>
+    <section className="panel member-trades" data-onboarding-target={onboardingStep === 'fill' ? 'fill' : undefined}><h2>내 체결</h2>
       {trades.error && <p role="alert" className="error">{trades.error} <button onClick={() => refresh.current()}>다시 시도</button></p>}
       {!trades.value && !trades.error && <p role="status">체결 불러오는 중</p>}
       {trades.value?.length === 0 && <p className="muted">체결 내역이 없습니다.</p>}
       {!!trades.value?.length && <div className="trade-scroll"><table aria-label="내 체결 내역"><thead><tr><th>시각</th><th>구분</th><th>가격</th><th>수량</th></tr></thead><tbody>{trades.value.map((trade, index) => <tr key={`${trade.orderId}-${index}`}><td>{formatTime(trade.logicalTimeMs)}</td><td>{sideText(trade.side)}</td><td>{formatPrice(trade.price)}</td><td>{formatQuantity(trade.quantity)}</td></tr>)}</tbody></table></div>}
     </section>
-    <section className="panel"><h2>주문 설명</h2>
+    <section className="panel member-explanation" data-onboarding-target={onboardingStep === 'fill' ? 'fill' : undefined}><h2>주문 설명</h2>
       {detail?.error && <p className="error" role="alert">{detail.error} <button onClick={() => retryDetail((n) => n + 1)}>다시 시도</button></p>}
       {detail?.data ? <><p>{detail.data.message}</p>{detail.data.queueAhead && <p>대기 순번 <strong>{detail.data.queueAhead.orders + 1}번째</strong></p>}{detail.data.ruleId && <span className="badge">{detail.data.ruleId}</span>}</> :
         !detail?.error && <p className="muted">{detail?.data === null ? '주문 설명을 찾을 수 없습니다.' : selected ? '주문 설명 불러오는 중' : '내 주문을 선택하면 설명을 표시합니다.'}</p>}

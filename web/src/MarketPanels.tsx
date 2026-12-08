@@ -13,13 +13,13 @@ export function ViBanner({ book, server }: { book: BookSnapshot; server: boolean
   </aside>
 }
 
-export function OrderBook({ book, onPrice }: { book: BookSnapshot; onPrice: (price: number) => void }) {
+export function OrderBook({ book, onPrice, highlight }: { book: BookSnapshot; highlight?: boolean; onPrice: (price: number) => void }) {
   const max = Math.max(1, ...[...book.asks, ...book.bids].map(({ quantity }) => quantity))
   const row = (level: Level, side: string) => <tr key={level.price} className={side}>
     <td><button type="button" onClick={() => onPrice(level.price)}>{formatPrice(level.price)}</button></td>
     <td className="depth"><span className="depth-bar" style={{ width: `${100 * level.quantity / max}%` }} /><span>{formatQuantity(level.quantity)}</span></td>
   </tr>
-  return <section className="panel"><h2>호가창 <small>10단계</small></h2>
+  return <section className="panel order-book" data-onboarding-target={highlight ? 'book' : undefined}><h2>호가창 <small>10단계</small></h2>
     <table><thead><tr><th>호가</th><th>잔량</th></tr></thead><tbody>
       <tr className="section-row"><th colSpan={2}>매도</th></tr>
       {[...book.asks].reverse().map((l) => row(l, 'sell'))}
@@ -31,7 +31,7 @@ export function OrderBook({ book, onPrice }: { book: BookSnapshot; onPrice: (pri
 }
 
 export function TradeList({ trades }: { trades: (Trade & { receipt: number })[] }) {
-  return <section className="panel"><h2 id="recent-trades">최근 체결</h2><div className="trade-scroll" role="region" aria-labelledby="recent-trades" tabIndex={0}>
+  return <section className="panel recent-trades"><h2 id="recent-trades">최근 체결</h2><div className="trade-scroll" role="region" aria-labelledby="recent-trades" tabIndex={0}>
     <table><thead><tr><th>시각</th><th>가격</th><th>수량</th><th>구분</th></tr></thead><tbody>
       {trades.map((trade) => <tr key={trade.receipt}><td>{formatTime(trade.logicalTimeMs)}</td><td>{formatPrice(trade.price)}</td><td>{formatQuantity(trade.quantity)}</td><td className={trade.aggressorSide === 'Buy' ? 'buy' : trade.aggressorSide === 'Sell' ? 'sell' : ''}>{trade.aggressorSide === 'Buy' ? '매수' : trade.aggressorSide === 'Sell' ? '매도' : '단일가'}</td></tr>)}
       {!trades.length && <tr><td colSpan={4}>첫 체결 대기 중</td></tr>}
