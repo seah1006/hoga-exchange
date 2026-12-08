@@ -112,3 +112,8 @@ npm run dev                         # http://localhost:5173, /api·/hubs는 5280
 - 메모리: 앱(anon) 약 46MiB, 나머지 약 135MiB는 파일 캐시(회수 가능). docker stats 표시는 80% 안팎이지만 OOM 위험 아님.
 - 계정: 관리자 `admin@hoga-exchange.example`(닉네임 운영자), 시연용 일반 `demo@hoga-exchange.example`(닉네임 시연용). 비밀번호는 Aside Vault 'Personal'의 "호가 거래소 관리자 계정 (공개 서버)", "호가 거래소 시연용 일반 계정 (공개 서버)"(12/07 옮김, 임시 파일 삭제). 관리자 키는 "호가 거래소 관리자 키 (공개 서버)".
 - **발견한 문제**: 골목장부 배포(`seoul-startup-sim/deploy/deploy_server.ps1`)가 서버 Caddyfile을 저장소 파일로 통째로 덮어써서 호가 사이트 블록이 사라졌다(12/05 무렵부터 약 35시간 호가 공개 주소 HTTPS 실패). 이번 배포에서 블록을 다시 넣었다(`/metrics` 차단 포함, 백업 `~/sss/Caddyfile.bak-*`). → 12/07 사용자 승인으로 골목장부 저장소 `deploy/Caddyfile`에 호가 블록을 넣었다(seoul-startup-sim main). 이제 골목장부를 배포해도 유지된다. 그래도 골목장부 배포 뒤 `grep hoga ~/sss/Caddyfile`로 한 번 확인한다.
+
+## 11. 메모리 응급 조치 (2026-12-08 15:55 KST, 집 PC)
+- 12/08 01:17 KST 호가 컨테이너가 cgroup OOM(한도 192MiB)으로 종료 후 자동 재시작, 저널 복구까지 약 50초 중단. 앱 메모리(anon)가 라운드 거래량에 비례해 증가(새 라운드 약 46MiB → 종료 직전 약 136MiB) + .NET W^X 이중 매핑 공유 메모리 약 48MiB.
+- 조치(사용자 승인): `mem_limit`/`memswap_limit` 256m, `DOTNET_GCHeapHardLimit` 0x9000000(144MiB), `DOTNET_EnableWriteXorExecute=0`(모두 임의 지정). 서버 릴리스 폴더의 compose만 교체(원본 `docker-compose.hoga.yml.bak-20261208`)하고 같은 이미지로 hoga만 재생성. 공유 메모리 48→0MiB 확인.
+- 남은 일: 거래량에 비례해 늘어나는 메모리의 근본 원인 수정(발표 뒤). 저널 20만 건 복구에 약 50초가 걸려 헬스체크 유예(20초+3회)보다 길다 → 재기동 직후 잠깐 unhealthy로 보이고 `up --wait`가 실패로 끝날 수 있다.
