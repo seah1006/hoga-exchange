@@ -1,0 +1,32 @@
+@media (max-width: 720px) {
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  header h1 { font-size: 1.6rem; }
+  header nav.row { grid-row: 2; grid-column: 1 / -1; flex-wrap: nowrap; min-width: 0; overflow-x: auto; padding: 3px; }
+  header nav button { flex: none; white-space: nowrap; }
+  .header-member { grid-column: 2; grid-row: 1; }
+  .header-member > .badge { display: none; }
+  .member-menu { max-width: 42vw; }
+
+  .market-screen:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .market-screen > .market-news-notice { order: 1; margin-bottom: .75rem; }
+  .market-screen > .vi { order: 2; }
+  .market-screen > .market { order: 3; }
+  .market-screen > .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .summary .badge { white-space: normal; }
+  .market { grid-template-columns: minmax(0, 1fr); reading-flow: grid-rows; }
+  .market > .stack { display: contents; }
+  .market-news { order: 1; }
+  .order-book { order: 2; }
+  .market .order-entry { order: 3; }
+  .member-stack > [aria-label="내 계좌"] { order: 4; }
+  .member-orders { order: 5; }
+  .member-trades { order: 6; }
+  .member-explanation { order: 7; }
+  .market-chart { order: 8; }
+  .recent-trades { order: 9; }
+  .order-book td button { min-height: 40px; width: 100%; }
+  .order-entry .primary, .order-entry > button { width: 100%; }
+  .chart { width: 100%; min-width: 0; }
+  .ranking-table, .season-table, .record-chart-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+  .ranking-table table, .season-table table { min-width: max-content; }
+}

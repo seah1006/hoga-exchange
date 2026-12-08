@@ -18,6 +18,7 @@ import { LastRoundCard } from './LastRoundCard'
 import { formatRoundRemaining, roundRemainingMs } from './roundClock'
 import { tierName } from './tiers'
 import { useGameClock } from './useGameClock'
+import { Onboarding, initialOnboarding, onboardingCopy, saveOnboarding, type OnboardingState } from './Onboarding'
 
 function RoundCountdown() {
   const now = useGameClock(1000)
@@ -48,6 +49,8 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const [orderExample, setOrderExample] = useState(0)
   const closeDemo = useCallback(() => { setDemoUnavailable(true); setDemoOpened(false) }, [])
   const [user, setUser] = useState<User | null>()
+  const [onboarding, setOnboarding] = useState<OnboardingState>()
+  const marketScreen = useRef<HTMLDivElement>(null)
   const view = selectedView === 'record' && !user ? 'market' : selectedView
   const [summaryState, setSummaryState] = useState<{ user: User; source: MemberSource; data: MySummary | null }>()
   const summary = user && summaryState?.user === user && summaryState.source === source ? summaryState.data : null
@@ -93,6 +96,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
   const updateUser = useCallback((next: User | null) => {
     if (activeUserId.current !== next?.id) {
       activeUserId.current = next?.id
+      setOnboarding(next ? initialOnboarding(next.id) : undefined)
       setView((current) => current === 'record' ? 'market' : current)
     }
     setUser(next)
@@ -121,6 +125,24 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     finally { setLogoutBusy(false) }
   }
   const requestLogin = () => setAuth('login')
+  const step = onboarding?.step !== 'done' ? onboarding?.step : undefined
+  function advance(from: 'book' | 'order', orderId?: string) {
+    setOnboarding((current) => current?.userId === onboarding?.userId && current?.step === from
+      ? { userId: current.userId, step: from === 'book' ? 'order' : 'fill', orderId }
+      : current)
+  }
+  function finish() {
+    if (!onboarding || activeUserId.current !== onboarding.userId) return
+    saveOnboarding(onboarding.userId)
+    setOnboarding({ userId: onboarding.userId, step: 'done' })
+  }
+  function replay() {
+    if (!user) return
+    if (profileMenu.current) profileMenu.current.open = false
+    setView('market')
+    setOnboarding({ userId: user.id, step: 'book' })
+    if (step === 'book') marketScreen.current?.querySelector('[data-onboarding-target="book"]')?.scrollIntoView?.({ block: 'nearest' })
+  }
 
   useEffect(() => {
     let lastBookSeq: number | undefined
@@ -189,6 +211,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
       <div className="row header-member">{server ? <span className="badge" role="status">{connectionLabels[connection]}</span> : <span className="badge">{speed}배속</span>}{server && demo && <span className="badge">{demo.speed}배속</span>}
       {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}{summary && <> <span className="badge">{tierName(summary.tier)}</span></>}</summary><div className="panel member-menu-items">
         <button onClick={() => { setView('market'); if (profileMenu.current) profileMenu.current.open = false; requestAnimationFrame(() => document.querySelector('[aria-label="내 계좌"]')?.scrollIntoView?.({ block: 'nearest' })) }}>내 계좌</button>
+        <button onClick={replay}>{onboardingCopy.restart}</button>
         <button disabled={logoutBusy} onClick={() => void logout()}>{logoutBusy ? '처리 중' : '로그아웃'}</button><button disabled={logoutBusy} onClick={() => setAuth('delete')}>탈퇴</button>
       </div></details> : user === undefined ? <span role="status">로그인 확인 중</span> : <button onClick={requestLogin}>로그인/가입</button>}</div>
     </header>
@@ -196,14 +219,26 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {user?.isAdmin && view !== 'demo' && <Admin server={server} source={source} bookSeq={book?.seq} onReturn={() => setView('market')} />}
     {auth && <AuthDialog initial={auth} source={source} close={() => setAuth(undefined)} changed={changed} />}
     {resetCount > 0 && <p key={resetCount} role="status">시장이 초기화되었습니다</p>}
-    <div hidden={view !== 'market'}>
+    <div className="market-screen" ref={marketScreen} hidden={view !== 'market'}>
     {notice && <MarketNewsNotice news={notice} />}
     <LastRoundCard userId={user?.id} result={summary?.lastRound} />
+    {view === 'market' && step && <Onboarding step={step} market={marketScreen} ready={!!book} next={() => { if (step !== 'fill') advance(step) }} finish={finish} />}
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
       <section className="summary panel" aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
-      <div className="market"><OrderBook book={book} onPrice={(value) => setPrice(String(value))} /><div className="stack"><section className="panel"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section><TradeList trades={trades} />{mood && <MarketNewsList news={mood.news} />}</div>{user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice} example={orderExample} source={source} online={!server || connection === 'connected'} showAccount /> : <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><button onClick={requestLogin}>로그인</button></>}</section>}</div>
+      <div className="market">
+        <OrderBook book={book} highlight={step === 'book'} onPrice={(value) => { setPrice(String(value)); advance('book') }} />
+        <div className="stack market-stack">
+          <section className="panel market-chart"><h2>1분봉 차트</h2><CandleChart candles={candles} /></section>
+          <TradeList trades={trades} />
+          {mood && <MarketNewsList news={mood.news} />}
+        </div>
+        {user ? <MemberOrders key={`${user.id}/${resetCount}`} book={book} price={price} onPrice={setPrice}
+          example={orderExample} source={source} online={!server || connection === 'connected'} showAccount
+          onAccepted={(orderId) => advance('order', orderId)} onboardingStep={step} onboardingOrderId={onboarding?.orderId} onFill={finish} /> :
+          <section className="panel order-entry"><h2>주문창</h2><p className="muted round-help">{roundNotice}</p>{user === undefined ? <p role="status">로그인 확인 중</p> : <><p>로그인하면 주문할 수 있습니다</p><p>{onboardingCopy.guest}</p><button onClick={requestLogin}>로그인</button></>}</section>}
+      </div>
     </> : <p>시세 불러오는 중</p>}
     </div>
     {view === 'comparison' && <Experiments source={source} mock={!server} />}
@@ -217,5 +252,3 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     <footer><a href="#privacy" onClick={(event) => { event.preventDefault(); setView('privacy') }}>개인정보 안내</a> · 교육용 모의투자 · TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/">TradingView</a> · <a href={`${import.meta.env.BASE_URL}licenses/lightweight-charts.LICENSE.txt`}>Apache-2.0 라이선스</a></footer>
   </main>
 }
-
-

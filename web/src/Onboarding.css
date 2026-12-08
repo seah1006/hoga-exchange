@@ -1,0 +1,3 @@
+.onboarding { margin-bottom: .75rem; }
+.onboarding-actions { flex-wrap: wrap; margin-top: .5rem; }
+[data-onboarding-target] { outline: 2px solid #a3d5ff; outline-offset: -2px; }
