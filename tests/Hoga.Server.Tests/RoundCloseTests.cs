@@ -107,7 +107,7 @@ public sealed partial class MarketTests
         Assert.Equal(0, round.ValuationPrice);
         Assert.Equal(new RoundEntry("legacy-fixture", 1, "u-legacy", "legacy", 123, 20_000, 0, 0, 0), Assert.Single(round.Entries));
         var apiRound = await Get(client, "/api/ranking/2026-11-24");
-        Assert.Equal(new[] { "isDemo", "nickname", "rank", "returnBp", "valuation" },
+        Assert.Equal(new[] { "isDemo", "nickname", "rank", "rankBonus", "returnBp", "roundPoints", "valuation" },
             apiRound.GetProperty("entries")[0].EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
     }
 }

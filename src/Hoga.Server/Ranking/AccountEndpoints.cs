@@ -15,11 +15,13 @@ internal static class AccountEndpoints
         ranking.MapGet("", async (HttpContext c, MarketLoop market, MarketDb db) =>
         {
             var snapshot = await market.Ranking(c.RequestAborted);
-            var ids = snapshot.Entries.Take(50).Select(a => a.Id).ToArray();
-            var names = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.Nickname })
-                .ToDictionaryAsync(u => u.Id, u => u.Nickname, c.RequestAborted);
+            var ids = snapshot.Entries.Select(a => a.Id).ToArray();
+            var members = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.Nickname, u.IsDemo })
+                .ToDictionaryAsync(u => u.Id, c.RequestAborted);
+            var scores = RoundScoring.Calculate(snapshot.Entries,
+                id => MarketLoop.IsDemoOwner(id) || !members.TryGetValue(id, out var user) || user.IsDemo);
             return View(snapshot.Round, snapshot.UpdatedAtUtc, snapshot.Entries.Select((a, i) => new RoundEntry(
-                snapshot.Generation, i + 1, a.Id, names.GetValueOrDefault(a.Id, Members.DeletedNickname), a.ReturnBp, a.Valuation, a.TradeCount, 0, 0)), Members.Id(c));
+                snapshot.Generation, i + 1, a.Id, members.GetValueOrDefault(a.Id)?.Nickname ?? Members.DeletedNickname, a.ReturnBp, a.Valuation, a.TradeCount, scores[i].RoundPoints, scores[i].RankBonus)), Members.Id(c));
         });
         ranking.MapGet("/rounds", async (MarketLoop market, MarketDb db, CancellationToken ct) =>
         {
@@ -42,9 +44,9 @@ internal static class AccountEndpoints
     }
     private static IResult View(string round, DateTime updatedAtUtc, IEnumerable<RoundEntry> records, string? id)
     {
-        var entries = records.Take(50).Select(e => new { e.Rank, e.Nickname, e.ReturnBp, e.Valuation, isDemo = MarketLoop.IsDemoOwner(e.MemberId) }).ToArray();
+        var entries = records.Take(50).Select(e => new { e.Rank, e.Nickname, e.ReturnBp, e.Valuation, e.RoundPoints, e.RankBonus, isDemo = MarketLoop.IsDemoOwner(e.MemberId) }).ToArray();
         var member = records.FirstOrDefault(e => e.MemberId == id);
         return Results.Ok(new { round, updatedAtUtc, entries,
-            me = member is null ? null : new { member.Rank, member.ReturnBp, member.Valuation, isDemo = MarketLoop.IsDemoOwner(member.MemberId) } });
+            me = member is null ? null : new { member.Rank, member.ReturnBp, member.Valuation, member.RoundPoints, member.RankBonus, isDemo = MarketLoop.IsDemoOwner(member.MemberId) } });
     }
 }

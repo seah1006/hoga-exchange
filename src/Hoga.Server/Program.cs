@@ -55,6 +55,7 @@ builder.Services.AddSingleton(services => new ExperimentCache(
 builder.Services.AddSingleton<MarketLoop>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MarketLoop>());
 builder.AddMembers();
+SeasonBoard.Register(builder.Services);
 builder.AddOpsDashboard();
 var app = builder.Build();
 if (await app.InitializeMembers(args)) return;
@@ -145,6 +146,7 @@ app.MapMarketWrites();
 app.MapDemo();
 app.MapMembers();
 app.MapAccounts();
+app.MapSeasons();
 app.MapGet("/api/state/hash", async (MarketLoop market, CancellationToken abort) => Results.Ok(await market.Hash(abort)));
 app.MapGet("/api/experiments/summary", (ExperimentSummaryFile summary) =>
 {
