@@ -96,6 +96,28 @@ public sealed partial class MarketTests
     }
 
     [Fact]
+    public async Task LastRoundTierBeforeKeepsEarlierGenerationOnSameDate()
+    {
+        using var app = new MarketFactory(frozen: true, isolateJournal: true);
+        using var client = await TradingClient(app);
+        using (var scope = app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
+            var owner = (await db.Users.SingleAsync()).Id;
+            var end = app.Clock.GetUtcNow().UtcDateTime;
+            db.Rounds.AddRange(
+                SeasonRound("earlier-same-day", "2026-11-24", end.AddHours(-2), (owner, 10, 0, 1)),
+                SeasonRound("latest-same-day", "2026-11-24", end.AddHours(-1), (owner, 90, 0, 1)),
+                SeasonRound("previous-day", "2026-11-23", end.AddDays(-1), (owner, 45, 0, 1)));
+            await db.SaveChangesAsync();
+        }
+        var last = (await Get(client, "/api/me/summary")).GetProperty("lastRound");
+        Assert.Equal("2026-11-24", last.GetProperty("round").GetString());
+        Assert.Equal("small", last.GetProperty("tierBefore").GetString()); // 45 + 10 = 55, not 45.
+        Assert.Equal("mid", last.GetProperty("tierAfter").GetString()); // 45 + max(10, 90) = 135.
+    }
+
+    [Fact]
     public void InvalidSeasonStartConfigurationFailsHostStartup()
     {
         using var fixture = new MarketFactory(frozen: true, isolateJournal: true);

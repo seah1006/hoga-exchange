@@ -7,9 +7,11 @@ namespace Hoga.Server;
 internal sealed record SeasonSnapshot(SeasonWeek Week, DateTime UpdatedAtUtc, SeasonResult[] Entries, string Generation);
 
 internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes, IOptions<SeasonOptions> options,
-    TimeProvider time)
+    TimeProvider time, ILogger<MarketLoop> log)
 {
     private readonly SemaphoreSlim _gate = new(1);
+    private readonly SemaphoreSlim _finalizeGate = new(1);
+    private readonly HashSet<string> _emptyFinalized = new(StringComparer.Ordinal);
     private readonly Channel<bool> _refresh = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
         SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite, AllowSynchronousContinuations = false
@@ -33,8 +35,10 @@ internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes
     internal void RoundSaved()
     {
         Invalidate();
-        _refresh.Writer.TryWrite(true);
+        RequestFinalization();
     }
+
+    internal void RequestFinalization() => _refresh.Writer.TryWrite(true);
 
     internal IAsyncEnumerable<bool> Refreshes(CancellationToken ct) => _refresh.Reader.ReadAllAsync(ct);
 
@@ -78,7 +82,7 @@ internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes
                     join member in db.Users on entry.MemberId equals member.Id
                     where entry.TradeCount > 0 && !member.IsDemo && (owner == null || entry.MemberId == owner)
                     select new SeasonParticipation(member.Id, member.Nickname, round.Round,
-                        entry.RoundPoints + entry.RankBonus, round.EndedAtUtc);
+                        entry.RoundPoints + entry.RankBonus, round.EndedAtUtc, round.Generation);
         var rows = await query.ToArrayAsync(ct);
         return rows.Where(e => !MarketLoop.IsDemoOwner(e.MemberId)).ToArray();
     }
@@ -92,33 +96,59 @@ internal sealed class SeasonBoard(MarketLoop market, IServiceScopeFactory scopes
         if (entry is null) return null;
         var week = SeasonWeek.FromRound(round.Round);
         var rows = await Participants(db, week, generation, ct, owner, round.Round);
-        var dateScores = rows.GroupBy(e => e.Round, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Max(e => e.Points), StringComparer.Ordinal);
-        var before = SeasonRules.Points(dateScores.Where(e => e.Key != round.Round).Select(e => e.Value));
-        var after = SeasonRules.Points(dateScores.Values);
+        var before = SeasonRules.Points(SeasonRules.DayPoints(rows.Where(e => e.Generation != round.Generation)));
+        var after = SeasonRules.Points(SeasonRules.DayPoints(rows));
         return new(round.Round, entry.Rank, entry.ReturnBp, entry.RoundPoints, entry.RankBonus, Tiers.For(before).Code, Tiers.For(after).Code);
     }
 
     internal async Task FinalizeEnded(CancellationToken ct)
     {
-        // Ranking is queued behind the reset. A saved row whose rotation failed is still live.
-        var live = await market.Ranking(ct);
+        await _finalizeGate.WaitAsync(ct);
+        try
+        {
+            // Ranking is queued behind the reset. A saved row whose rotation failed is still live.
+            var live = await market.Ranking(ct);
+            foreach (var week in await PendingWeeks(live, ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                try { await FinalizeWeek(week, live.Generation, ct); }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                { log.LogWarning("Season finalization deferred for {Season} ({FailureType})", week.Id, ex.GetType().Name); }
+            }
+        }
+        finally { _finalizeGate.Release(); }
+    }
+
+    private async Task<SeasonWeek[]> PendingWeeks(RankingSnapshot live, CancellationToken ct)
+    {
         var currentWeek = SeasonWeek.FromRound(live.Round);
         var lower = FirstRound("");
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var known = (await db.SeasonResults.Select(s => s.Season).Distinct().ToArrayAsync(ct)).ToHashSet(StringComparer.Ordinal);
         var dates = await db.Rounds.Where(r => r.Generation != live.Generation && r.Round.CompareTo(lower) >= 0 &&
                 r.Round.CompareTo(currentWeek.StartsRound) < 0)
             .Select(r => r.Round).Distinct().ToArrayAsync(ct);
-        foreach (var week in dates.Select(SeasonWeek.FromRound).Distinct().Where(w => !known.Contains(w.Id)))
+        return dates.Select(SeasonWeek.FromRound).Distinct()
+            .Where(w => !known.Contains(w.Id) && !_emptyFinalized.Contains(w.Id))
+            .OrderBy(w => w.Id, StringComparer.Ordinal).ToArray();
+    }
+
+    private async Task FinalizeWeek(SeasonWeek week, string generation, CancellationToken ct)
+    {
+        // A fresh context keeps another week's tracked state out of this transaction, even after a failure.
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MarketDb>();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await db.SeasonResults.AnyAsync(e => e.Season == week.Id, ct)) return;
+        var rows = await Participants(db, week, generation, ct);
+        if (rows.Length > 0)
         {
-            var rows = await Participants(db, week, live.Generation, ct);
             db.SeasonResults.AddRange(SeasonRules.Rank(week, rows, time.GetUtcNow().UtcDateTime));
+            await db.SaveChangesAsync(ct);
         }
-        await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        if (rows.Length == 0) _emptyFinalized.Add(week.Id);
     }
 }
 
@@ -126,10 +156,16 @@ internal sealed record LastRoundSummary(string Round, int Rank, long ReturnBp, i
     string TierBefore, string TierAfter);
 
 // Production logging already allows the market lifecycle category.
-internal sealed class SeasonFinalizer(SeasonBoard board, ILogger<MarketLoop> log) : BackgroundService
+internal sealed class SeasonFinalizer(SeasonBoard board, ILogger<MarketLoop> log, TimeProvider time) : BackgroundService
 {
+    internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(10); // 임의 지정
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await using var timer = time.CreateTimer(_ =>
+        {
+            if (!stoppingToken.IsCancellationRequested) board.RequestFinalization();
+        }, null, RetryInterval, RetryInterval);
         await TryFinalize(stoppingToken);
         await foreach (var _ in board.Refreshes(stoppingToken)) await TryFinalize(stoppingToken);
     }

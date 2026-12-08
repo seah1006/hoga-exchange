@@ -7,8 +7,12 @@ internal static class SeasonEndpoints
     internal static void MapSeasons(this WebApplication app)
     {
         var seasons = app.MapGroup("/api/seasons");
-        seasons.MapGet("", async (MarketDb db, CancellationToken ct) => Results.Ok(await db.SeasonResults
-            .Select(e => e.Season).Distinct().OrderDescending().Take(SeasonRules.HistoryLimit).ToArrayAsync(ct)));
+        seasons.MapGet("", async (HttpContext c, MarketDb db) =>
+        {
+            c.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await db.SeasonResults.Select(e => e.Season).Distinct().OrderDescending()
+                .Take(SeasonRules.HistoryLimit).ToArrayAsync(c.RequestAborted));
+        });
         seasons.MapGet("/current", async (HttpContext c, SeasonBoard board) =>
         {
             var snapshot = await board.Current(c.RequestAborted);

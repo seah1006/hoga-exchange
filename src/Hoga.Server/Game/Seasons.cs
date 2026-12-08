@@ -44,7 +44,8 @@ internal readonly record struct SeasonWeek(string Id, string StartsRound, string
 internal sealed record SeasonResult(string Season, string MemberId, string Nickname, int Points, int Rounds,
     int BestRound, int Rank, string Tier, DateTime EndedAtUtc);
 
-internal sealed record SeasonParticipation(string MemberId, string Nickname, string Round, int Points, DateTime EndedAtUtc);
+internal sealed record SeasonParticipation(string MemberId, string Nickname, string Round, int Points, DateTime EndedAtUtc,
+    string Generation);
 
 internal static class SeasonRules
 {
@@ -52,12 +53,15 @@ internal static class SeasonRules
     private const int ScoringRounds = 5;
     internal const int BoardLimit = 50, HistoryLimit = 30;
 
+    internal static IEnumerable<int> DayPoints(IEnumerable<SeasonParticipation> entries) =>
+        entries.GroupBy(e => e.Round, StringComparer.Ordinal).Select(date => date.Max(e => e.Points));
+
     internal static int Points(IEnumerable<int> dateScores) => dateScores.OrderDescending().Take(ScoringRounds).Sum();
 
     internal static SeasonResult[] Rank(SeasonWeek week, IEnumerable<SeasonParticipation> entries, DateTime updatedAtUtc) => entries
         .GroupBy(e => e.MemberId, StringComparer.Ordinal).Select(member =>
         {
-            var dates = member.GroupBy(e => e.Round, StringComparer.Ordinal).Select(date => date.Max(e => e.Points)).ToArray();
+            var dates = DayPoints(member).ToArray();
             return new { Id = member.Key, member.First().Nickname, Points = Points(dates), Rounds = dates.Length,
                 Best = dates.Max(), FirstAt = member.Min(e => e.EndedAtUtc) };
         })

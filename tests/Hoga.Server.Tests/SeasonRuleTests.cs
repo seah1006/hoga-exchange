@@ -48,7 +48,8 @@ public sealed class SeasonRuleTests
         SeasonParticipation Play(string id, int day, int points, int hour = 0)
         {
             var date = start.AddDays(day);
-            return new(id, id, date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), points, date.AddHours(hour));
+            return new(id, id, date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), points,
+                date.AddHours(hour), "fixture");
         }
         var rows = new[] { 10, 20, 30, 40, 50, 60, 70 }.Select((points, day) => Play("top", day, points))
             .Concat([Play("top", 0, 65), Play("top", 0, 15),
