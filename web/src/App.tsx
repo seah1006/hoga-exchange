@@ -17,6 +17,7 @@ import { MyRecord } from './MyRecord'
 import { LastRoundCard } from './LastRoundCard'
 import { formatRoundRemaining, roundRemainingMs } from './roundClock'
 import { Icon, Logo, PriceChange, TierBadge } from './GameVisuals'
+import { StockList } from './StockList'
 import { useGameClock } from './useGameClock'
 import { Onboarding, initialOnboarding, onboardingCopy, saveOnboarding, type OnboardingState } from './Onboarding'
 
@@ -241,6 +242,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {view === 'market' && step && <Onboarding step={step} market={marketScreen} ready={!!book} filled={onboarding?.filled} heading={onboardingHeading} next={() => { if (step !== 'fill') advance(step) }} finish={finish} />}
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
+      <StockList lastPrice={book.lastPrice} basePrice={book.basePrice} />
       <section className="summary panel" ref={marketSummary} tabIndex={-1} aria-label="시세 요약"><div className="summary-price"><span>HOGA · 현재가</span><strong className={book.lastPrice > book.basePrice ? 'up' : book.lastPrice < book.basePrice ? 'down' : undefined}>{formatPrice(book.lastPrice)}</strong><PriceChange last={book.lastPrice} base={book.basePrice} /></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
       <div className="market">

@@ -11,6 +11,7 @@ const paths: Record<string, ReactNode> = {
   lab: <><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3" /><path d="M7 15h10" /></>,
   ops: <><path d="M4 18a8 8 0 1 1 16 0" /><path d="m12 18 4-6" /></>,
   demo: <><circle cx="12" cy="12" r="9" /><path d="m10 8 6 4-6 4z" /></>,
+  lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
   // 업적
   firstFill: <><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></>,

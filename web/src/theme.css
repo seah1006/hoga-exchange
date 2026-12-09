@@ -221,3 +221,20 @@ footer { opacity: .75; }
 
 .comparison { --auction-shade: #ffd34d38; }
 
+
+/* 종목 목록 (G08, 화면만) */
+.stock-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.stock-card {
+  display: grid; gap: 3px; text-align: left; padding: 11px 14px; border-radius: 14px;
+  background: linear-gradient(160deg, #161f52, #0e1434); border: 1px solid var(--line); color: #e8ecff;
+}
+.stock-card.active { border: 2px solid var(--gold); box-shadow: 0 0 20px #ffd34d40; background: linear-gradient(160deg, #2a2160, #141b48); cursor: default; }
+.stock-card.active:hover { background: linear-gradient(160deg, #2a2160, #141b48); }
+.stock-card.upcoming:disabled { opacity: .62; cursor: not-allowed; }
+.stock-code { font-size: .78rem; font-weight: 900; letter-spacing: .1em; color: #c9b8ff; }
+.stock-name { font-weight: 800; font-size: 1.02rem; }
+.stock-name small { color: var(--muted); font-weight: 600; margin-left: 4px; }
+.stock-price { font-weight: 900; font-size: 1.15rem; }
+.stock-price small { font-size: .82rem; margin-left: 4px; }
+.stock-soon { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-weight: 700; font-size: .88rem; }
+@media (max-width: 720px) { .stock-list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 11rem; overflow-x: auto; } }
