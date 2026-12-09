@@ -34,7 +34,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 20s
+      start_period: 120s # 임의 지정: 재시작 시 저널 복원 약 50초(12/08 측정)보다 넉넉하게. 단점: 진짜 기동 실패도 최대 2분 늦게 unhealthy로 보임
 volumes:
   data:
   journal:
