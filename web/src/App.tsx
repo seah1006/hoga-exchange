@@ -16,7 +16,7 @@ import { Season } from './Season'
 import { MyRecord } from './MyRecord'
 import { LastRoundCard } from './LastRoundCard'
 import { formatRoundRemaining, roundRemainingMs } from './roundClock'
-import { tierName } from './tiers'
+import { Icon, Logo, PriceChange, TierBadge } from './GameVisuals'
 import { useGameClock } from './useGameClock'
 import { Onboarding, initialOnboarding, onboardingCopy, saveOnboarding, type OnboardingState } from './Onboarding'
 
@@ -222,10 +222,10 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
       document.querySelector(destination === 'account' ? '[aria-label="내 계좌"]' : '.order-entry')?.scrollIntoView?.({ block: 'nearest' }))
   }
   return <main>
-    <header><div><span className="eyebrow">주식 투자 경쟁 게임 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가전쟁</h1></div>
-      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}>시장 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}>라운드 순위</button><button aria-pressed={view === 'season'} onClick={() => setView('season')}>시즌</button>{user && <button aria-pressed={view === 'record'} onClick={() => setView('record')}>내 기록</button>}<button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}>규칙 연구소</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}>운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}>시연</button>}</nav>
+    <header><div className="brand"><Logo /><div><span className="eyebrow">주식 투자 경쟁 게임 · {server ? '서버 데이터' : '목 데이터'}</span><h1>호가전쟁</h1></div></div>
+      <nav className="row" aria-label="화면 선택"><button aria-pressed={view === 'market'} onClick={() => setView('market')}><Icon name="market" />시장 화면</button><button aria-pressed={view === 'ranking'} onClick={() => setView('ranking')}><Icon name="ranking" />라운드 순위</button><button aria-pressed={view === 'season'} onClick={() => setView('season')}><Icon name="season" />시즌</button>{user && <button aria-pressed={view === 'record'} onClick={() => setView('record')}><Icon name="record" />내 기록</button>}<button aria-pressed={view === 'comparison'} onClick={() => setView('comparison')}><Icon name="lab" />규칙 연구소</button>{server && user?.isAdmin && <button aria-pressed={view === 'ops'} onClick={() => setView('ops')}><Icon name="ops" />운영</button>}{server && user?.isAdmin && source.getDemo && <button aria-pressed={view === 'demo'} onClick={() => { setDemoOpened(true); setDemoUnavailable(false); setView('demo') }}><Icon name="demo" />시연</button>}</nav>
       <div className="row header-member">{server ? <span className="badge" role="status">{connectionLabels[connection]}</span> : <span className="badge">{speed}배속</span>}{server && demo && <span className="badge">{demo.speed}배속</span>}
-      {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}{summary && <> <span className="badge">{tierName(summary.tier)}</span></>}</summary><div className="panel member-menu-items">
+      {user ? <details className="member-menu" ref={profileMenu}><summary>{user.nickname}{summary && <> <TierBadge tier={summary.tier} /></>}</summary><div className="panel member-menu-items">
         <button onClick={() => { setView('market'); if (profileMenu.current) profileMenu.current.open = false; requestAnimationFrame(() => document.querySelector('[aria-label="내 계좌"]')?.scrollIntoView?.({ block: 'nearest' })) }}>내 계좌</button>
         <button onClick={replay}>{onboardingCopy.restart}</button>
         <button disabled={logoutBusy} onClick={() => void logout()}>{logoutBusy ? '처리 중' : '로그아웃'}</button><button disabled={logoutBusy} onClick={() => setAuth('delete')}>탈퇴</button>
@@ -241,7 +241,7 @@ export function App({ source, speed }: { source: MemberSource; speed?: number })
     {view === 'market' && step && <Onboarding step={step} market={marketScreen} ready={!!book} filled={onboarding?.filled} heading={onboardingHeading} next={() => { if (step !== 'fill') advance(step) }} finish={finish} />}
     {server && book && connection !== 'connected' && connection !== 'syncing' && <p className="muted">연결이 복구될 때까지 마지막으로 받은 시세를 표시합니다.</p>}
     {book ? <>
-      <section className="summary panel" ref={marketSummary} tabIndex={-1} aria-label="시세 요약"><div><span>HOGA · 현재가</span><strong>{formatPrice(book.lastPrice)}</strong></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
+      <section className="summary panel" ref={marketSummary} tabIndex={-1} aria-label="시세 요약"><div className="summary-price"><span>HOGA · 현재가</span><strong className={book.lastPrice > book.basePrice ? 'up' : book.lastPrice < book.basePrice ? 'down' : undefined}>{formatPrice(book.lastPrice)}</strong><PriceChange last={book.lastPrice} base={book.basePrice} /></div><div><span>기준가</span><b>{formatPrice(book.basePrice)}</b></div><div><span>상한가</span><b className="buy">{formatPrice(book.upperLimit)}</b></div><div><span>하한가</span><b className="sell">{formatPrice(book.lowerLimit)}</b></div><div><span>{book.phase === 'Continuous' ? '접속매매' : '단일가매매'}</span><b>{formatTime(book.logicalTimeMs)}</b></div>{mood && <MarketMoodBadge mood={mood.mood} />}{view === 'market' && <RoundCountdown />}</section>
       <ViBanner book={book} server={server} />
       <div className="market">
         <OrderBook book={book} highlight={step === 'book'} onPrice={(value) => { setPrice(String(value)); advance('book') }} />

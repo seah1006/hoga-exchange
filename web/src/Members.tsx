@@ -4,6 +4,7 @@ import type { Account, Ranking, User } from './api/contract'
 import type { MemberSource } from './api/marketSource'
 import { MarketApiError, marketErrorMessage } from './api/serverMarketSource'
 import { formatPrice, formatQuantity } from './format'
+import { Podium, RankMedal } from './GameVisuals'
 
 export const roundNotice = '매일 05:00 새 라운드 · 시작 자산 현금 1,000만 원 + 1,000주'
 export const formatReturn = (bp: number) => `${(bp / 100).toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
@@ -88,7 +89,7 @@ export function AccountPanel({ account, lastPrice, error, retry }: { account?: A
       <dt>주문 가능 현금</dt><dd>{formatPrice(account.cash)}</dd><dt>묶인 현금</dt><dd>{formatPrice(account.cashOnHold)}</dd>
       <dt>매도 가능 주식</dt><dd>{formatQuantity(account.shares)}</dd><dt>묶인 주식</dt><dd>{formatQuantity(account.sharesOnHold)}</dd>
       <dt>평가액</dt><dd>{formatPrice(metrics.valuation)}</dd><dt>평가 손익</dt><dd>{metrics.pnl > 0 ? '+' : ''}{formatPrice(metrics.pnl)}</dd>
-      <dt>수익률</dt><dd>{metrics.returnBp > 0 ? '+' : ''}{formatReturn(metrics.returnBp)}</dd>
+      <dt>수익률</dt><dd className={metrics.returnBp > 0 ? 'up' : metrics.returnBp < 0 ? 'down' : undefined}>{metrics.returnBp > 0 ? '+' : ''}{formatReturn(metrics.returnBp)}</dd>
     </dl></>}
   </section>
 }
@@ -131,7 +132,8 @@ export function RankingPanel({ source, reset }: { source: MemberSource; reset: n
     {data === null && <p>해당 라운드가 없습니다.</p>}
     {data && <><p className="muted">{data.round} · 갱신 {rankingTime.format(new Date(data.updatedAtUtc))} (한국시간)</p>
       {data.me && <p className="ranking-me">내 순위 {data.me.rank}위 · {formatReturn(data.me.returnBp)} · {formatPrice(data.me.valuation)}</p>}
-      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <div className="ranking-table"><table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th>{hasRoundPoints && <th scope="col">라운드 점수 ({round ? '확정' : '예상'})</th>}</tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.isDemo && <small> (시연 참가자)</small>}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td>{hasRoundPoints && <td>{entry.roundPoints === undefined ? '-' : <>{entry.roundPoints + (entry.rankBonus ?? 0)}{(entry.rankBonus ?? 0) > 0 && <small> (+{entry.rankBonus})</small>}</>}</td>}</tr>)}</tbody></table></div>}
+      <Podium entries={data.entries.map((entry) => ({ rank: entry.rank, nickname: entry.nickname, detail: `${entry.returnBp > 0 ? '+' : ''}${formatReturn(entry.returnBp)}` }))} />
+      {!data.entries.length ? <p>아직 순위가 없습니다.</p> : <div className="ranking-table"><table><caption>상위 50명</caption><thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">수익률</th><th scope="col">평가액</th>{hasRoundPoints && <th scope="col">라운드 점수 ({round ? '확정' : '예상'})</th>}</tr></thead><tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td><RankMedal rank={entry.rank} /></td><td>{entry.nickname}{entry.isDemo && <small> (시연 참가자)</small>}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td className={entry.returnBp > 0 ? 'up' : entry.returnBp < 0 ? 'down' : undefined}>{formatReturn(entry.returnBp)}</td><td>{formatPrice(entry.valuation)}</td>{hasRoundPoints && <td>{entry.roundPoints === undefined ? '-' : <>{entry.roundPoints + (entry.rankBonus ?? 0)}{(entry.rankBonus ?? 0) > 0 && <small> (+{entry.rankBonus})</small>}</>}</td>}</tr>)}</tbody></table></div>}
     </>}
   </section>
 }

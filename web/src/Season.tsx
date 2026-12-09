@@ -5,6 +5,7 @@ import { authError } from './Members'
 import { formatSeasonRemaining, seasonRemainingMs } from './roundClock'
 import { tierName, tiers } from './tiers'
 import { useGameClock } from './useGameClock'
+import { Podium, RankMedal, TierBadge, TierLadder } from './GameVisuals'
 import './Season.css'
 
 function SeasonCountdown({ endsRound }: { endsRound: string }) {
@@ -45,9 +46,11 @@ export function Season({ source, reset = 0 }: { source: MemberSource; reset?: nu
         {data.me && <p className="ranking-me">{selected ? '최종 점수' : '내 시즌 점수'} {data.me.points}점 · {tierName(data.me.tier)}
           {!selected && ` · ${data.me.nextTierAt === null ? '최고 등급' : `다음 등급까지 ${data.me.nextTierAt - data.me.points}점`}`}
         </p>}
+        {!selected && <TierLadder tier={data.me?.tier} points={data.me?.points} nextAt={data.me?.nextTierAt} />}
+        <Podium entries={data.entries.map((entry) => ({ rank: entry.rank, nickname: entry.nickname, detail: `${entry.points}점` }))} />
         {data.entries.length === 0 ? <p>아직 이번 시즌 기록이 없습니다 · 체결 1건 이상이면 라운드 점수를 받습니다</p> : <div className="season-table"><table><caption>상위 50명</caption>
           <thead><tr><th scope="col">순위</th><th scope="col">닉네임</th><th scope="col">시즌 점수</th><th scope="col">참가 라운드</th><th scope="col">등급</th></tr></thead>
-          <tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td>{entry.rank}</td><td>{entry.nickname}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{entry.points}</td><td>{entry.rounds}</td><td>{tierName(entry.tier)}</td></tr>)}</tbody>
+          <tbody>{data.entries.slice(0, 50).map((entry) => <tr key={entry.rank} className={entry.rank === data.me?.rank ? 'ranking-me' : undefined}><td><RankMedal rank={entry.rank} /></td><td>{entry.nickname}{entry.rank === data.me?.rank && <small> (나)</small>}</td><td>{entry.points}</td><td>{entry.rounds}</td><td><TierBadge tier={entry.tier} /></td></tr>)}</tbody>
         </table></div>}
       </>}
     </> : <p>이 서버에서는 시즌 순위를 볼 수 없습니다.</p>}

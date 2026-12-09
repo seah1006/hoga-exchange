@@ -5,6 +5,7 @@ import { achievements } from './achievements'
 import { authError } from './Members'
 import { tierName } from './tiers'
 import './MyRecord.css'
+import { Icon } from './GameVisuals'
 
 type Records = { rounds: MyRound[]; seasons: MySeason[]; earned: MyAchievement[] }
 
@@ -40,6 +41,7 @@ export function MyRecord({ source, reset = 0 }: { source: MemberSource; reset?: 
       <ul className="record-list achievement-list">{achievements.map(({ code, name, condition, lesson }) => {
         const item = earned.get(code)
         return <li key={code} className={item ? 'achievement earned' : 'achievement muted'}>
+          <span className="achievement-icon"><Icon name={code} /></span>
           <strong>{name}</strong>
           <p>{item ? <>달성 · <time dateTime={item.round}>{item.round}</time></> : '미달성'}</p>
           <p>{condition}</p><p>배우는 것: {lesson}</p>

@@ -9,12 +9,12 @@ export function CandleChart({ candles }: { candles: Candle[] }) {
   useEffect(() => {
     if (!node.current) return
     const chart = createChart(node.current, { autoSize: true, height: 300,
-      layout: { background: { color: '#101d32' }, textColor: '#c5d1e6', fontSize: 15, attributionLogo: true },
+      layout: { background: { color: 'transparent' }, textColor: '#c3cbef', fontSize: 15, attributionLogo: true },
       localization: { priceFormatter: formatPrice, timeFormatter: (time: number) => formatTime(time * 1000) },
-      grid: { vertLines: { color: '#25364f' }, horzLines: { color: '#25364f' } },
+      grid: { vertLines: { color: '#1f2858' }, horzLines: { color: '#1f2858' } },
       timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: 12, tickMarkFormatter: (time: number) => formatTime(time * 1000).slice(0, 5) },
     })
-    const bars = chart.addSeries(CandlestickSeries, { upColor: '#ff8a95', downColor: '#6bb4ff', borderVisible: false, wickUpColor: '#ff8a95', wickDownColor: '#6bb4ff', priceFormat: { type: 'price', precision: 0, minMove: 10 } })
+    const bars = chart.addSeries(CandlestickSeries, { upColor: '#ff5470', downColor: '#45a3ff', borderVisible: false, wickUpColor: '#ff5470', wickDownColor: '#45a3ff', priceFormat: { type: 'price', precision: 0, minMove: 10 } })
     api.current = { chart, bars }
     return () => { chart.remove(); api.current = null }
   }, [])

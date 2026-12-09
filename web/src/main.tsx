@@ -5,6 +5,7 @@ import { MockMemberSource } from './api/mockMemberSource'
 import { ServerMarketSource } from './api/serverMarketSource'
 import './styles.css'
 import './mobile.css'
+import './theme.css'
 
 const useMock = import.meta.env.VITE_USE_MOCK ?? 'true'
 const configuredSpeed = Number(import.meta.env.VITE_MOCK_SPEED ?? DEFAULT_SPEED)
