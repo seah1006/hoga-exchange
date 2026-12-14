@@ -3,7 +3,7 @@ using Hoga.Engine;
 
 namespace Hoga.Server;
 
-internal sealed class MarketProjection
+internal sealed class MarketProjection(string orderIdPrefix = "o-")
 {
     private readonly Dictionary<string, OrderView> _orders = new(StringComparer.Ordinal);
     internal const int TerminalCapacity = 4096; // 임의 지정
@@ -13,19 +13,33 @@ internal sealed class MarketProjection
     private readonly SortedDictionary<long, Candle> _candles = new();
     private readonly Queue<object> _trades = new();
     private long _day;
-    private long _lastEvictedSequence;
+    // Sparse pages: keep only a four-byte owner code per indexed sequence, zero for gaps.
+    private const int ExpiredPageSize = 1024;
+    private readonly Dictionary<long, int[]> _expiredOwners = new();
+    private readonly Dictionary<string, int> _ownerCodes = new(StringComparer.Ordinal);
     internal IEnumerable<object> Candles => _candles.Values;
     internal IEnumerable<object> Trades => _trades;
-    internal bool MayHaveExpired(long seq) => seq > 0 && seq <= _lastEvictedSequence;
+    private int ExpiredOwner(long seq) => seq > 0 && _expiredOwners.TryGetValue(seq / ExpiredPageSize, out var page)
+        ? page[seq % ExpiredPageSize] : 0;
+    internal bool MayHaveExpired(long seq) => ExpiredOwner(seq) != 0;
+    internal bool OwnsExpiredOrder(long seq, string owner) =>
+        _ownerCodes.TryGetValue(owner, out var ownerCode) && ExpiredOwner(seq) == ownerCode;
 
     private void Complete(string id)
     {
         _terminal.Enqueue(id);
         if (_terminal.Count <= TerminalCapacity) return;
         var expired = _terminal.Dequeue();
-        var sequence = _orders[expired].Source.Sequence;
-        _lastEvictedSequence = Math.Max(_lastEvictedSequence, sequence);
+        var source = _orders[expired].Source;
         _orders.Remove(expired);
+        // ExplainOrder has only ever treated canonical current-generation order IDs as expired.
+        if (expired != orderIdPrefix + source.Sequence.ToString(CultureInfo.InvariantCulture)) return;
+        if (!_ownerCodes.TryGetValue(source.AccountId, out var ownerCode))
+            _ownerCodes.Add(source.AccountId, ownerCode = _ownerCodes.Count + 1);
+        var pageNumber = source.Sequence / ExpiredPageSize;
+        if (!_expiredOwners.TryGetValue(pageNumber, out var page))
+            _expiredOwners.Add(pageNumber, page = new int[ExpiredPageSize]);
+        page[source.Sequence % ExpiredPageSize] = ownerCode;
     }
     public const string Symbol = "HOGA";
     public ViTriggered? Vi { get; private set; }

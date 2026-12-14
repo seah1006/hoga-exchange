@@ -57,7 +57,6 @@ internal sealed partial class MarketLoop(
     private long _seq, _timeAtStart, _timeOrigin, _lastBroadcast;
     private bool _restored, _snapshotPending, _broadcastStarted;
     private CancellationToken _stopping;
-    private readonly SemaphoreSlim _expiredRead = new(1); // 임의 지정: cap concurrent journal scans.
     private LiveBots? _bots;
     private long _nextBotTick;
     private bool _botBatchQueued;
@@ -105,29 +104,15 @@ internal sealed partial class MarketLoop(
         return (object?)new { orderId = id, cancelled = failure is null, reason = failure?.Reason.ToString() };
     }, ct);
 
-    internal async Task<(object? Result, bool Expired)> ExplainOrder(string owner, string id, CancellationToken ct)
+    internal Task<(object? Result, bool Expired)> ExplainOrder(string owner, string id, CancellationToken ct) => Read(() =>
     {
-        var (result, seq, generation) = await Read(() =>
-        {
-            var prefix = OrderIdPrefix;
-            var candidate = id.StartsWith(prefix, StringComparison.Ordinal) &&
-                long.TryParse(id.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) &&
-                _projection.MayHaveExpired(sequence) && id == OrderId(sequence) ? sequence : 0;
-            return (_projection.OwnsOrder(id, owner) ? _projection.Explain(_engine, id) : null, candidate, _generation);
-        }, ct);
-        if (result is not null || seq == 0) return (result, false);
-        // No unbounded tombstones: verify against disk outside the market loop.
-        await _expiredRead.WaitAsync(ct);
-        try
-        {
-            if (generation != _generation) return (null, false);
-            var expired = await Task.Run(() => JournalReader.Read(_path).Commands
-                .TakeWhile(c => { ct.ThrowIfCancellationRequested(); return c.Sequence <= seq; })
-                .Any(c => c.Sequence == seq && c is PlaceLimitOrder p && p.OrderId == id && p.AccountId == owner), ct);
-            return (null, expired);
-        }
-        finally { _expiredRead.Release(); }
-    }
+        if (_projection.OwnsOrder(id, owner)) return (_projection.Explain(_engine, id), false);
+        var prefix = OrderIdPrefix;
+        var expired = id.StartsWith(prefix, StringComparison.Ordinal) &&
+            long.TryParse(id.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) &&
+            id == OrderId(sequence) && _projection.OwnsExpiredOrder(sequence, owner);
+        return ((object?)null, expired);
+    }, ct);
 
     internal Task<object> Hash(CancellationToken ct) => Read<object>(() => new
     {
@@ -377,7 +362,7 @@ internal sealed partial class MarketLoop(
         LoadRound(now);
         _writer = new JournalWriter(_path, _header);
         _engine = _header.CreateEngine();
-        _projection = new();
+        _projection = new(OrderIdPrefix);
         _seq = 0;
         RefreshRanking(now);
         _restored = _snapshotPending = _broadcastStarted = false;
@@ -402,56 +387,49 @@ internal sealed partial class MarketLoop(
 
     private async ValueTask<bool> ResetMarket(string reason, DateTimeOffset now)
     {
-        // The expired-order reader opens the live journal outside this queue. Drain that single reader
-        // before rotating (Windows disallows renaming a file with its read handle open).
-        await _expiredRead.WaitAsync(_stopping);
-        try
+        if (!await SaveRound(now)) return false;
+        var previousRoundPath = RoundPath;
+        var directory = Path.GetDirectoryName(_path)!;
+        var journalName = Path.GetFileName(_path);
+        // Preserve default archives (including operations backups); custom names have a separate namespace.
+        var archivePrefix = journalName == "market.jsonl" ? "market-" : journalName + ".archive-";
+        var archiveTime = TimeZoneInfo.ConvertTime(now, _seoul ?? TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul"));
+        string archive;
+        do
         {
-            if (!await SaveRound(now)) return false;
-            var previousRoundPath = RoundPath;
-            var directory = Path.GetDirectoryName(_path)!;
-            var journalName = Path.GetFileName(_path);
-            // Preserve default archives (including operations backups); custom names have a separate namespace.
-            var archivePrefix = journalName == "market.jsonl" ? "market-" : journalName + ".archive-";
-            var archiveTime = TimeZoneInfo.ConvertTime(now, _seoul ?? TimeZoneInfo.FindSystemTimeZoneById("Asia/Seoul"));
-            string archive;
-            do
-            {
-                archive = Path.Combine(directory, archivePrefix + archiveTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".jsonl");
-                archiveTime = archiveTime.AddSeconds(1); // Same-second admin resets must never overwrite an archive.
-            }
-            while (File.Exists(archive));
-            _writer!.Dispose();
-            _writer = null;
-            try { File.Move(_path, archive); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                logger.LogWarning("Market reset cancelled: could not archive the current journal ({FailureType})", ex.GetType().Name);
-                _writer = JournalWriter.OpenExisting(_path, _header);
-                if (_writer.LastSequence != _seq)
-                    throw new InvalidDataException("Journal sequence changed during failed rotation.");
-                return false;
-            }
-            Interlocked.Increment(ref _generation);
-            StartEmpty(now);
-            try { File.Delete(previousRoundPath); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            { logger.LogWarning("Could not prune previous round metadata"); }
-            _bots = CreateBots();
-            RestartClock();
-            foreach (var old in Directory.EnumerateFiles(directory, archivePrefix + "????????-??????.jsonl")
-                .Where(p => p != _path && p != archive)
-                .Where(p => Path.GetFileName(p).StartsWith(archivePrefix, StringComparison.Ordinal) &&
-                    DateTime.TryParseExact(Path.GetFileName(p).AsSpan(archivePrefix.Length), "yyyyMMdd-HHmmss'.jsonl'",
-                    CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-                .OrderDescending(StringComparer.Ordinal).Skip(1)) // 임의 지정: retain this archive plus the latest previous one.
-            {
-                try { File.Delete(old); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                { logger.LogWarning("Could not prune old market journal ({FailureType})", ex.GetType().Name); }
-            }
+            archive = Path.Combine(directory, archivePrefix + archiveTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".jsonl");
+            archiveTime = archiveTime.AddSeconds(1); // Same-second admin resets must never overwrite an archive.
         }
-        finally { _expiredRead.Release(); }
+        while (File.Exists(archive));
+        _writer!.Dispose();
+        _writer = null;
+        try { File.Move(_path, archive); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Market reset cancelled: could not archive the current journal ({FailureType})", ex.GetType().Name);
+            _writer = JournalWriter.OpenExisting(_path, _header);
+            if (_writer.LastSequence != _seq)
+                throw new InvalidDataException("Journal sequence changed during failed rotation.");
+            return false;
+        }
+        Interlocked.Increment(ref _generation);
+        StartEmpty(now);
+        try { File.Delete(previousRoundPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { logger.LogWarning("Could not prune previous round metadata"); }
+        _bots = CreateBots();
+        RestartClock();
+        foreach (var old in Directory.EnumerateFiles(directory, archivePrefix + "????????-??????.jsonl")
+            .Where(p => p != _path && p != archive)
+            .Where(p => Path.GetFileName(p).StartsWith(archivePrefix, StringComparison.Ordinal) &&
+                DateTime.TryParseExact(Path.GetFileName(p).AsSpan(archivePrefix.Length), "yyyyMMdd-HHmmss'.jsonl'",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            .OrderDescending(StringComparer.Ordinal).Skip(1)) // 임의 지정: retain this archive plus the latest previous one.
+        {
+            try { File.Delete(old); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { logger.LogWarning("Could not prune old market journal ({FailureType})", ex.GetType().Name); }
+        }
         backup.AfterReset(time.GetUtcNow());
         await Broadcast("marketReset", new { symbol = "HOGA", atUtc = now.UtcDateTime, reason });
         foreach (var id in _online.Values.Distinct(StringComparer.Ordinal)) QueueAccount(id);
@@ -497,7 +475,7 @@ internal sealed partial class MarketLoop(
         LoadRound(time.GetUtcNow(), restoring: true);
         _writer = JournalWriter.OpenExisting(_path, _header);
         _engine = _header.CreateEngine();
-        _projection = new();
+        _projection = new(OrderIdPrefix);
         using var commands = JournalReader.Read(_path, expectedHeader: _header).Commands.GetEnumerator();
         var hasCommand = commands.MoveNext();
         if (checkpoint is not null)
